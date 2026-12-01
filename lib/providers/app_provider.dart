@@ -1,0 +1,2019 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../constants/game_config.dart';
+import '../constants/theme.dart';
+import '../services/notification_service.dart';
+import '../services/widget_service.dart';
+import '../utils/helpers.dart';
+import '../utils/study_tree.dart';
+
+class StorageKeys {
+  static const String tasksCache = 'studyPlannerTasks';
+  static const String classesCache = 'studyPlannerClasses';
+  static const String statsCache = 'studyPlannerStats';
+  static const String offlineQueue = 'studyPlannerOfflineQueue';
+  static const String sessionEmail = 'studyPlannerSession';
+  static const String lastSeenNews = 'lastSeenNews';
+  static const String completedExpanded = 'completedSectionExpanded';
+  static const String dailyMotivation = 'studyPlannerDailyMotivation';
+  static const String themeMode = 'studyPlannerThemeMode';
+  static const String notifiedUpdateVersion = 'studyPlannerNotifiedUpdateVersion';
+  static const String examConfig = 'studyPlannerExamConfig';
+  static const String treeState = 'studyPlannerTreeState';
+}
+
+class ToastMessage {
+  final int id;
+  final String message;
+  final String type;
+  final int duration;
+
+  const ToastMessage({
+    required this.id,
+    required this.message,
+    this.type = 'success',
+    this.duration = 3600,
+  });
+}
+
+class ConfirmOptions {
+  final String title;
+  final String message;
+  final String icon;
+  final String confirmText;
+  final String cancelText;
+  final bool danger;
+  final FutureOr<void> Function()? onConfirm;
+
+  const ConfirmOptions({
+    this.title = 'Are you sure?',
+    this.message = 'This action cannot be undone.',
+    this.icon = 'alert-circle-outline',
+    this.confirmText = 'Confirm',
+    this.cancelText = 'Cancel',
+    this.danger = false,
+    this.onConfirm,
+  });
+}
+
+class AppUpdateInfo {
+  final String latestVersion;
+  final String downloadUrl;
+  final String releaseNotes;
+  final bool forceUpdate;
+
+  const AppUpdateInfo({
+    required this.latestVersion,
+    required this.downloadUrl,
+    required this.releaseNotes,
+    required this.forceUpdate,
+  });
+}
+
+class LeaderboardRow {
+  final String uid;
+  final String nickname;
+  final String avatar;
+  final String avatarType;
+  final int points;
+  final int completedTasks;
+  final int bestStreak;
+
+  const LeaderboardRow({
+    required this.uid,
+    required this.nickname,
+    required this.avatar,
+    required this.avatarType,
+    required this.points,
+    required this.completedTasks,
+    required this.bestStreak,
+  });
+}
+
+bool _isNetworkFailure(Object err) {
+  if (err is FirebaseException) {
+    if (err.code == 'unavailable' || err.code == 'failed-precondition') {
+      return true;
+    }
+  }
+  final msg = err.toString().toLowerCase();
+  return msg.contains('offline') || msg.contains('network') || msg.contains('unavailable');
+}
+
+class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  User? user;
+  bool authLoading = true;
+  bool accountDeleted = false;
+
+  List<Map<String, dynamic>> allTasks = [];
+  List<Map<String, dynamic>> allClasses = [];
+  List<Map<String, dynamic>> allNews = [];
+  Map<String, dynamic> userStats = {};
+  Map<String, dynamic> userProfile = {};
+  int totalEarnedPoints = 0;
+  List<String> unlockedAchievements = [];
+  bool hasUnreadNews = false;
+
+  bool isOffline = false;
+  int pendingSyncCount = 0;
+  bool isSyncing = false;
+  bool dailyMotivationEnabled = true;
+  String notificationTone = 'notify.wav';
+  String themeMode = 'dark';
+  String? examDate;
+  String examDisplayMode = 'days';
+  int treeHealth = 50;
+  String? lastStudyActivityAt;
+  int treePulseKey = 0;
+  AppUpdateInfo? updateInfo;
+  String? dismissedUpdateVersion;
+
+  ToastMessage? toast;
+  ConfirmOptions? confirmState;
+
+  String activeTab = 'dashboard';
+  bool showProfile = false;
+  String prefilledDeadline = '';
+  bool addTaskModalVisible = false;
+  bool completedExpanded = false;
+
+  Timer? _toastTimer;
+  final Set<String> _processingTasks = {};
+  bool _isDeletingAccount = false;
+  bool _syncing = false;
+  bool _newsInitialized = false;
+  final Set<String> _knownNewsIds = {};
+
+  StreamSubscription<User?>? _authSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _tasksSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _classesSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _statsSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _newsSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _versionSub;
+  StreamSubscription<List<ConnectivityResult>>? _netSub;
+
+  AppColors get colors => AppColors.fromMode(themeMode);
+  bool get isAdmin => user?.email != null && user!.email == adminEmail;
+
+  StudyTreeState get studyTree => computeTreeState(
+        allTasks: allTasks,
+        currentStreak: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
+        lastStudyActivityAt: lastStudyActivityAt,
+        storedHealth: treeHealth,
+      );
+
+  AppProvider() {
+    WidgetsBinding.instance.addObserver(this);
+    _init();
+  }
+
+  Future<void> _init() async {
+    await WidgetService.initialize();
+    await _loadPersistedPreferences();
+    _listenConnectivity();
+    _listenVersionCheck();
+    _listenAuthState();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _toastTimer?.cancel();
+    _cleanupUserListeners();
+    _authSub?.cancel();
+    _versionSub?.cancel();
+    _netSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _onAppResumed();
+    }
+  }
+
+  Future<void> _onAppResumed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedTasksRaw = prefs.getString(StorageKeys.tasksCache);
+      final cachedStatsRaw = prefs.getString(StorageKeys.statsCache);
+      final treeRaw = prefs.getString(StorageKeys.treeState);
+      final q = await _readQueue();
+
+      if (cachedTasksRaw != null && cachedTasksRaw.isNotEmpty) {
+        final parsed = jsonDecode(cachedTasksRaw);
+        if (parsed is List) {
+          allTasks = parsed.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        }
+      }
+      if (cachedStatsRaw != null && cachedStatsRaw.isNotEmpty) {
+        final st = Map<String, dynamic>.from(jsonDecode(cachedStatsRaw) as Map);
+        userStats = st;
+        totalEarnedPoints = (st['totalPoints'] as num?)?.toInt() ?? 0;
+        unlockedAchievements = ((st['unlockedAchievements'] as List?) ?? [])
+            .map((e) => e.toString())
+            .toList();
+      }
+      if (treeRaw != null && treeRaw.isNotEmpty) {
+        final tr = Map<String, dynamic>.from(jsonDecode(treeRaw) as Map);
+        if (tr['treeHealth'] != null) {
+          treeHealth = (tr['treeHealth'] as num).toInt();
+        }
+        if (tr['lastStudyActivityAt'] != null) {
+          lastStudyActivityAt = tr['lastStudyActivityAt']?.toString();
+        }
+      }
+      pendingSyncCount = q.length;
+      notifyListeners();
+      _syncWidgetsNow();
+      if (!isOffline) {
+        syncOfflineQueue();
+      }
+    } catch (_) {}
+  }
+
+  void _syncWidgetsNow() {
+    WidgetService.syncAllWidgets(
+      allTasks,
+      examDate: examDate,
+      examDisplayMode: examDisplayMode,
+      currentStreak: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
+      lastStudyActivityAt: lastStudyActivityAt,
+      treeHealth: treeHealth,
+    );
+  }
+
+  Future<void> _loadPersistedPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(StorageKeys.completedExpanded) == '1') {
+        completedExpanded = true;
+      }
+
+      final motivVal = prefs.getString(StorageKeys.dailyMotivation);
+      final motivEnabled = motivVal != '0';
+      dailyMotivationEnabled = motivEnabled;
+      await NotificationService.ensureNotificationSetup();
+      await NotificationService.syncDailyMotivationalNotifications(motivEnabled);
+
+      final savedTheme = prefs.getString(StorageKeys.themeMode);
+      if (savedTheme == 'dark' || savedTheme == 'light') {
+        themeMode = savedTheme!;
+      }
+
+      notificationTone = await NotificationService.getSelectedNotificationTone();
+
+      final examRaw = prefs.getString(StorageKeys.examConfig);
+      if (examRaw != null && examRaw.isNotEmpty) {
+        final parsed = Map<String, dynamic>.from(jsonDecode(examRaw) as Map);
+        if (parsed.containsKey('examDate')) {
+          examDate = parsed['examDate']?.toString();
+        }
+        if (parsed['examDisplayMode'] != null) {
+          examDisplayMode = parsed['examDisplayMode'].toString();
+        }
+      }
+
+      final treeRaw = prefs.getString(StorageKeys.treeState);
+      if (treeRaw != null && treeRaw.isNotEmpty) {
+        final parsed = Map<String, dynamic>.from(jsonDecode(treeRaw) as Map);
+        if (parsed['treeHealth'] != null) {
+          treeHealth = (parsed['treeHealth'] as num).toInt();
+        }
+        if (parsed['lastStudyActivityAt'] != null) {
+          lastStudyActivityAt = parsed['lastStudyActivityAt']?.toString();
+        }
+      }
+
+      final q = await _readQueue();
+      pendingSyncCount = q.length;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  void _listenConnectivity() {
+    Connectivity().checkConnectivity().then((results) {
+      final offline = results.isEmpty || results.every((r) => r == ConnectivityResult.none);
+      isOffline = offline;
+      notifyListeners();
+    }).catchError((_) {});
+
+    _netSub = Connectivity().onConnectivityChanged.listen((results) {
+      final offline = results.isEmpty || results.every((r) => r == ConnectivityResult.none);
+      final prev = isOffline;
+      isOffline = offline;
+      if (prev != offline) {
+        if (offline) {
+          showToast('You are offline. Changes will be saved locally.', type: 'info');
+        } else if (prev == true) {
+          showToast('Back online! Syncing your data...', type: 'success');
+        }
+      }
+      notifyListeners();
+      if (!offline) {
+        Future.delayed(const Duration(milliseconds: 400), syncOfflineQueue);
+      }
+    });
+  }
+
+  Future<void> _listenVersionCheck() async {
+    String currentVersion = '2.0.0';
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (info.version.isNotEmpty) {
+        currentVersion = info.version;
+      }
+    } catch (_) {}
+
+    _versionSub = _db.collection('app_config').doc('version').snapshots().listen(
+      (snap) async {
+        if (!snap.exists || snap.data() == null) {
+          updateInfo = null;
+          notifyListeners();
+          return;
+        }
+        final data = snap.data()!;
+        final latestVersion = (data['latestVersion']?.toString() ?? '').trim();
+        if (latestVersion.isEmpty || compareSemver(currentVersion, latestVersion) >= 0) {
+          updateInfo = null;
+          notifyListeners();
+          return;
+        }
+
+        final nextUpdate = AppUpdateInfo(
+          latestVersion: latestVersion,
+          downloadUrl: data['downloadUrl']?.toString() ?? '',
+          releaseNotes: data['releaseNotes']?.toString() ?? '',
+          forceUpdate: data['forceUpdate'] == true,
+        );
+        updateInfo = nextUpdate;
+        notifyListeners();
+
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final notifiedVersion = prefs.getString(StorageKeys.notifiedUpdateVersion);
+          if (notifiedVersion != latestVersion) {
+            await prefs.setString(StorageKeys.notifiedUpdateVersion, latestVersion);
+            await NotificationService.sendAppUpdateNotification(
+              latestVersion: latestVersion,
+              releaseNotes: nextUpdate.releaseNotes,
+            );
+          }
+        } catch (_) {}
+      },
+      onError: (_) {},
+    );
+  }
+
+  void _cleanupUserListeners() {
+    _tasksSub?.cancel();
+    _tasksSub = null;
+    _classesSub?.cancel();
+    _classesSub = null;
+    _statsSub?.cancel();
+    _statsSub = null;
+    _newsSub?.cancel();
+    _newsSub = null;
+    _newsInitialized = false;
+    _knownNewsIds.clear();
+  }
+
+  void _listenAuthState() {
+    _authSub = _auth.authStateChanges().listen((firebaseUser) async {
+      _cleanupUserListeners();
+
+      if (firebaseUser != null) {
+        accountDeleted = false;
+        try {
+          if (!isOffline) await firebaseUser.reload();
+        } catch (_) {}
+        final currentUser = _auth.currentUser ?? firebaseUser;
+        user = currentUser;
+        authLoading = false;
+        notifyListeners();
+
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final cachedTasksRaw = prefs.getString(StorageKeys.tasksCache);
+          final cachedClassesRaw = prefs.getString(StorageKeys.classesCache);
+          final cachedStatsRaw = prefs.getString(StorageKeys.statsCache);
+
+          if (cachedTasksRaw != null && cachedTasksRaw.isNotEmpty) {
+            final parsed = jsonDecode(cachedTasksRaw);
+            if (parsed is List) {
+              allTasks = parsed.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            }
+          }
+          if (cachedClassesRaw != null && cachedClassesRaw.isNotEmpty) {
+            final parsed = jsonDecode(cachedClassesRaw);
+            if (parsed is List) {
+              allClasses = parsed.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            }
+          }
+          if (cachedStatsRaw != null && cachedStatsRaw.isNotEmpty) {
+            final st = Map<String, dynamic>.from(jsonDecode(cachedStatsRaw) as Map);
+            userStats = st;
+            totalEarnedPoints = (st['totalPoints'] as num?)?.toInt() ?? 0;
+            unlockedAchievements = ((st['unlockedAchievements'] as List?) ?? [])
+                .map((e) => e.toString())
+                .toList();
+          }
+          notifyListeners();
+          _syncWidgetsNow();
+        } catch (_) {}
+
+        syncOfflineQueue();
+
+        _tasksSub = _db
+            .collection('tasks')
+            .where('userId', isEqualTo: currentUser.uid)
+            .snapshots()
+            .listen(
+          (snapshot) async {
+            final list = snapshot.docs
+                .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+                .toList();
+
+            final queue = await _readQueue();
+            final pendingAdds = queue
+                .where((q) => q['type'] == 'ADD_TASK')
+                .map((q) => <String, dynamic>{
+                      'id': q['tempId'],
+                      ...Map<String, dynamic>.from(q['payload'] as Map),
+                      '_pendingSync': true,
+                    })
+                .toList();
+            final merged = [...pendingAdds, ...list];
+
+            allTasks = merged;
+            _saveJsonPref(StorageKeys.tasksCache, merged);
+
+            for (final t in merged) {
+              if (t['completed'] == true) {
+                NotificationService.cancelTaskReminders(t['id']?.toString());
+              } else {
+                final remDate = getTaskReminderDate(t);
+                if (remDate != null &&
+                    remDate.millisecondsSinceEpoch >
+                        DateTime.now().millisecondsSinceEpoch + 5000) {
+                  NotificationService.scheduleTaskReminders(t);
+                }
+              }
+            }
+
+            if (userStats['totalPoints'] != null) {
+              totalEarnedPoints = (userStats['totalPoints'] as num).toInt();
+            } else {
+              totalEarnedPoints = merged.fold<int>(
+                0,
+                (acc, t) =>
+                    acc +
+                    (t['completed'] == true && t['earnedPoints'] != null
+                        ? (t['earnedPoints'] as num).toInt()
+                        : 0),
+              );
+            }
+            notifyListeners();
+            _syncWidgetsNow();
+          },
+          onError: (err) {
+            debugPrint('Tasks error: $err');
+            if (err is FirebaseException && err.code == 'permission-denied') {
+              showToast('Check Firebase Firestore rules!', type: 'error');
+            }
+          },
+        );
+
+        _classesSub = _db
+            .collection('classes')
+            .where('userId', isEqualTo: currentUser.uid)
+            .snapshots()
+            .listen(
+          (snapshot) {
+            final list = snapshot.docs
+                .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+                .toList();
+            list.sort((a, b) => (a['name']?.toString() ?? '')
+                .compareTo(b['name']?.toString() ?? ''));
+            allClasses = list;
+            _saveJsonPref(StorageKeys.classesCache, list);
+            notifyListeners();
+          },
+          onError: (err) => debugPrint('Classes error: $err'),
+        );
+
+        _statsSub = _db.collection('userStats').doc(currentUser.uid).snapshots().listen(
+          (snap) async {
+            if (_isDeletingAccount) return;
+            if (snap.exists && snap.data() != null) {
+              final data = Map<String, dynamic>.from(snap.data()!);
+              userStats = data;
+              totalEarnedPoints = (data['totalPoints'] as num?)?.toInt() ?? 0;
+              unlockedAchievements = ((data['unlockedAchievements'] as List?) ?? [])
+                  .map((e) => e.toString())
+                  .toList();
+              if (data.containsKey('examDate')) {
+                examDate = data['examDate']?.toString();
+              }
+              if (data['examDisplayMode'] != null) {
+                examDisplayMode = data['examDisplayMode'].toString();
+              }
+              if (data['treeHealth'] != null) {
+                treeHealth = (data['treeHealth'] as num).toInt();
+              }
+              if (data['lastStudyActivityAt'] != null) {
+                lastStudyActivityAt = data['lastStudyActivityAt']?.toString();
+              }
+              _saveJsonPref(StorageKeys.statsCache, data);
+              if (data.containsKey('examDate') || data['examDisplayMode'] != null) {
+                _saveJsonPref(StorageKeys.examConfig, {
+                  'examDate': data['examDate'],
+                  'examDisplayMode': data['examDisplayMode'] ?? 'days',
+                });
+              }
+              if (data['treeHealth'] != null || data['lastStudyActivityAt'] != null) {
+                _saveJsonPref(StorageKeys.treeState, {
+                  'treeHealth': (data['treeHealth'] as num?)?.toInt() ?? 50,
+                  'lastStudyActivityAt': data['lastStudyActivityAt'],
+                });
+              }
+              notifyListeners();
+              _syncWidgetsNow();
+            } else {
+              final initial = <String, dynamic>{
+                'totalPoints': 0,
+                'completedTasks': 0,
+                'currentStreak': 0,
+                'bestStreak': 0,
+                'lastCompletedDate': null,
+                'unlockedAchievements': <String>[],
+                'createdAt': DateTime.now().toUtc().toIso8601String(),
+              };
+              userStats = initial;
+              totalEarnedPoints = 0;
+              unlockedAchievements = [];
+              _saveJsonPref(StorageKeys.statsCache, initial);
+              notifyListeners();
+              if (!isOffline) {
+                _db
+                    .collection('userStats')
+                    .doc(currentUser.uid)
+                    .set(initial, SetOptions(merge: true))
+                    .catchError((_) {});
+              }
+            }
+          },
+          onError: (err) => debugPrint('userStats error: $err'),
+        );
+
+        _newsSub = _db
+            .collection('news')
+            .orderBy('createdAt', descending: true)
+            .snapshots()
+            .listen(
+          (snapshot) {
+            final list = snapshot.docs
+                .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+                .toList();
+            if (!_newsInitialized) {
+              for (final n in list) {
+                _knownNewsIds.add(n['id'].toString());
+              }
+              _newsInitialized = true;
+            } else {
+              for (final n in list) {
+                final id = n['id'].toString();
+                if (!_knownNewsIds.contains(id)) {
+                  _knownNewsIds.add(id);
+                  NotificationService.sendNewsNotification(n);
+                }
+              }
+            }
+            allNews = list;
+            _updateNewsBadge(list);
+            notifyListeners();
+          },
+          onError: (err) => debugPrint('News error: $err'),
+        );
+
+        await loadUserProfile(currentUser.uid);
+      } else {
+        user = null;
+        authLoading = false;
+        allTasks = [];
+        allClasses = [];
+        allNews = [];
+        userStats = {};
+        userProfile = {};
+        totalEarnedPoints = 0;
+        unlockedAchievements = [];
+        showProfile = false;
+        activeTab = 'dashboard';
+        notifyListeners();
+      }
+    });
+  }
+
+  Future<void> _saveJsonPref(String key, Object value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, jsonEncode(value));
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> _readQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(StorageKeys.offlineQueue);
+      if (raw == null || raw.isEmpty) return [];
+      final parsed = jsonDecode(raw);
+      if (parsed is List) {
+        return parsed.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      }
+      return [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _writeQueue(List<Map<String, dynamic>> queue) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(StorageKeys.offlineQueue, jsonEncode(queue));
+      pendingSyncCount = queue.length;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _enqueueOfflineAction(Map<String, dynamic> action) async {
+    final queue = await _readQueue();
+    queue.add({
+      ...action,
+      'queuedAt': DateTime.now().toUtc().toIso8601String(),
+    });
+    await _writeQueue(queue);
+  }
+
+  Future<void> syncOfflineQueue() async {
+    final current = _auth.currentUser;
+    if (current == null || isOffline || _syncing) return;
+
+    final queue = await _readQueue();
+    if (queue.isEmpty) {
+      pendingSyncCount = 0;
+      notifyListeners();
+      return;
+    }
+
+    _syncing = true;
+    isSyncing = true;
+    notifyListeners();
+
+    final idMap = <String, String>{};
+    final remaining = <Map<String, dynamic>>[];
+    int syncedCount = 0;
+
+    try {
+      for (int i = 0; i < queue.length; i++) {
+        final item = queue[i];
+        try {
+          final type = item['type']?.toString();
+          if (type == 'ADD_TASK') {
+            final payload = Map<String, dynamic>.from(item['payload'] as Map);
+            final ref = await _db.collection('tasks').add({
+              ...payload,
+              'userId': current.uid,
+              'userEmail': current.email,
+            });
+            final tempId = item['tempId']?.toString();
+            if (tempId != null) idMap[tempId] = ref.id;
+            syncedCount++;
+          } else if (type == 'UPDATE_TASK') {
+            final rawId = item['taskId']?.toString() ?? '';
+            final realId = idMap[rawId] ?? rawId;
+            if (!realId.startsWith('local_')) {
+              await _db
+                  .collection('tasks')
+                  .doc(realId)
+                  .update(Map<String, dynamic>.from(item['payload'] as Map));
+              syncedCount++;
+            }
+          } else if (type == 'TOGGLE_TASK') {
+            final rawId = item['taskId']?.toString() ?? '';
+            final realId = idMap[rawId] ?? rawId;
+            if (!realId.startsWith('local_')) {
+              await _db
+                  .collection('tasks')
+                  .doc(realId)
+                  .update(Map<String, dynamic>.from(item['taskPatch'] as Map));
+              if (item['statsDelta'] is Map) {
+                final sd = Map<String, dynamic>.from(item['statsDelta'] as Map);
+                await _db.collection('userStats').doc(current.uid).set(
+                  {
+                    'totalPoints': FieldValue.increment((sd['pointsDelta'] as num?)?.toInt() ?? 0),
+                    'completedTasks':
+                        FieldValue.increment((sd['completedDelta'] as num?)?.toInt() ?? 0),
+                    'currentStreak': sd['currentStreak'],
+                    'bestStreak': sd['bestStreak'],
+                    'lastCompletedDate': sd['lastCompletedDate'],
+                    'unlockedAchievements': sd['unlockedAchievements'],
+                    if (sd['lastStudyActivityAt'] != null)
+                      'lastStudyActivityAt': sd['lastStudyActivityAt'],
+                    if (sd['treeHealth'] != null) 'treeHealth': sd['treeHealth'],
+                    'updatedAt': DateTime.now().toUtc().toIso8601String(),
+                  },
+                  SetOptions(merge: true),
+                );
+              }
+              syncedCount++;
+            }
+          } else if (type == 'DELETE_TASK') {
+            final rawId = item['taskId']?.toString() ?? '';
+            final realId = idMap[rawId] ?? rawId;
+            if (!realId.startsWith('local_')) {
+              await _db.collection('tasks').doc(realId).delete();
+              syncedCount++;
+            }
+          } else if (type == 'ADD_CLASS') {
+            final payload = Map<String, dynamic>.from(item['payload'] as Map);
+            await _db.collection('classes').add({
+              ...payload,
+              'userId': current.uid,
+            });
+            syncedCount++;
+          } else if (type == 'DELETE_CLASS') {
+            final classId = item['classId']?.toString() ?? '';
+            if (!classId.startsWith('local_')) {
+              await _db.collection('classes').doc(classId).delete();
+              syncedCount++;
+            }
+          }
+        } catch (err) {
+          if (_isNetworkFailure(err)) {
+            remaining.addAll(queue.sublist(i));
+            break;
+          }
+          debugPrint('Skipping failed queued item: ${item['type']} $err');
+        }
+      }
+
+      await _writeQueue(remaining);
+      if (syncedCount > 0 && remaining.isEmpty) {
+        showToast(
+          'Synced $syncedCount offline change${syncedCount != 1 ? 's' : ''} to cloud.',
+          type: 'success',
+        );
+      }
+    } finally {
+      _syncing = false;
+      isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  void showToast(String message, {String type = 'success', int duration = 3600}) {
+    _toastTimer?.cancel();
+    toast = ToastMessage(
+      id: DateTime.now().millisecondsSinceEpoch,
+      message: message,
+      type: type,
+      duration: duration,
+    );
+    notifyListeners();
+    _toastTimer = Timer(Duration(milliseconds: duration), () {
+      toast = null;
+      notifyListeners();
+    });
+  }
+
+  void dismissToast() {
+    _toastTimer?.cancel();
+    toast = null;
+    notifyListeners();
+  }
+
+  void showConfirm(ConfirmOptions options) {
+    confirmState = options;
+    notifyListeners();
+  }
+
+  void closeConfirm() {
+    confirmState = null;
+    notifyListeners();
+  }
+
+  void setActiveTab(String tab) {
+    activeTab = tab;
+    if (tab == 'news') {
+      markNewsSeen();
+    }
+    notifyListeners();
+  }
+
+  void setShowProfile(bool value) {
+    showProfile = value;
+    notifyListeners();
+  }
+
+  void setAccountDeleted(bool value) {
+    accountDeleted = value;
+    notifyListeners();
+  }
+
+  void setPrefilledDeadline(String value) {
+    prefilledDeadline = value;
+    notifyListeners();
+  }
+
+  void setAddTaskModalVisible(bool value) {
+    addTaskModalVisible = value;
+    notifyListeners();
+  }
+
+  Future<void> toggleCompletedExpanded() async {
+    completedExpanded = !completedExpanded;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(StorageKeys.completedExpanded, completedExpanded ? '1' : '0');
+    } catch (_) {}
+  }
+
+  Future<void> toggleDailyMotivation() async {
+    final next = !dailyMotivationEnabled;
+    dailyMotivationEnabled = next;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(StorageKeys.dailyMotivation, next ? '1' : '0');
+    } catch (_) {}
+    await NotificationService.syncDailyMotivationalNotifications(next);
+    showToast(
+      next
+          ? 'Daily motivational reminders enabled (8:00 AM & 6:00 PM).'
+          : 'Daily motivational reminders turned off.',
+      type: next ? 'success' : 'info',
+    );
+  }
+
+  void toggleThemeMode() {
+    themeMode = themeMode == 'light' ? 'dark' : 'light';
+    notifyListeners();
+    SharedPreferences.getInstance()
+        .then((prefs) => prefs.setString(StorageKeys.themeMode, themeMode))
+        .catchError((_) => false);
+  }
+
+  Future<void> updateExamConfig({
+    String? examDateValue,
+    bool updateDate = false,
+    String? examDisplayModeValue,
+  }) async {
+    final resolvedDate = updateDate ? examDateValue : examDate;
+    final resolvedMode = examDisplayModeValue ?? examDisplayMode;
+
+    examDate = resolvedDate;
+    examDisplayMode = resolvedMode;
+    notifyListeners();
+    _syncWidgetsNow();
+
+    await _saveJsonPref(StorageKeys.examConfig, {
+      'examDate': resolvedDate,
+      'examDisplayMode': resolvedMode,
+    });
+
+    await NotificationService.scheduleExamAlerts(resolvedDate);
+
+    final current = _auth.currentUser;
+    if (current != null && !isOffline) {
+      await _db
+          .collection('userStats')
+          .doc(current.uid)
+          .set(
+            {
+              'examDate': resolvedDate,
+              'examDisplayMode': resolvedMode,
+              'updatedAt': DateTime.now().toUtc().toIso8601String(),
+            },
+            SetOptions(merge: true),
+          )
+          .catchError((_) {});
+    }
+
+    showToast('A/L Exam countdown updated!', type: 'success');
+  }
+
+  Future<void> selectNotificationTone(String toneId) async {
+    final saved = await NotificationService.saveSelectedNotificationTone(toneId);
+    notificationTone = saved;
+    notifyListeners();
+    final meta = NotificationService.getToneMeta(saved);
+
+    for (final t in allTasks) {
+      if (t['completed'] != true) {
+        final remDate = getTaskReminderDate(t);
+        if (remDate != null &&
+            remDate.millisecondsSinceEpoch >
+                DateTime.now().millisecondsSinceEpoch + 5000) {
+          await NotificationService.scheduleTaskReminders(t, saved);
+        }
+      }
+    }
+    if (examDate != null && examDate!.isNotEmpty) {
+      await NotificationService.scheduleExamAlerts(examDate, saved);
+    }
+
+    showToast('Notification tone set to ${meta.label}', type: 'success');
+  }
+
+  void dismissUpdateBanner(String? version) {
+    dismissedUpdateVersion = version;
+    notifyListeners();
+  }
+
+  Future<void> _updateNewsBadge(List<Map<String, dynamic>> newsList) async {
+    if (newsList.isEmpty) {
+      hasUnreadNews = false;
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lastSeen = prefs.getString(StorageKeys.lastSeenNews);
+      final latestNewsDate = newsList.first['createdAt']?.toString();
+      if (lastSeen == null || lastSeen.isEmpty) {
+        hasUnreadNews = true;
+      } else if (latestNewsDate != null) {
+        final latestDt = DateTime.tryParse(latestNewsDate);
+        final lastDt = DateTime.tryParse(lastSeen);
+        hasUnreadNews = latestDt != null && lastDt != null && latestDt.isAfter(lastDt);
+      } else {
+        hasUnreadNews = false;
+      }
+    } catch (_) {
+      hasUnreadNews = false;
+    }
+  }
+
+  Future<void> markNewsSeen() async {
+    hasUnreadNews = false;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        StorageKeys.lastSeenNews,
+        DateTime.now().toUtc().toIso8601String(),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> loadUserProfile(String userId) async {
+    try {
+      final snap = await _db.collection('users').doc(userId).get();
+      if (snap.exists && snap.data() != null) {
+        userProfile = Map<String, dynamic>.from(snap.data()!);
+      } else {
+        userProfile = {
+          'avatar': defaultAvatar,
+          'avatarType': 'icon',
+          'showInLeaderboard': false,
+        };
+      }
+    } catch (e) {
+      debugPrint('Profile load error: $e');
+      userProfile = {
+        'avatar': defaultAvatar,
+        'avatarType': 'icon',
+        'showInLeaderboard': false,
+      };
+    }
+    notifyListeners();
+  }
+
+  // Auth Actions
+  Future<void> login(String email, String password, [bool remember = true]) async {
+    await _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
+    final prefs = await SharedPreferences.getInstance();
+    if (remember) {
+      await prefs.setString(
+        StorageKeys.sessionEmail,
+        jsonEncode({'email': email.trim()}),
+      );
+    } else {
+      await prefs.remove(StorageKeys.sessionEmail);
+    }
+    showToast('Welcome back!', type: 'success');
+  }
+
+  Future<String> getSavedEmail() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(StorageKeys.sessionEmail);
+      if (saved != null && saved.isNotEmpty) {
+        final decoded = jsonDecode(saved) as Map<String, dynamic>;
+        return decoded['email']?.toString() ?? '';
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  Future<User?> signup(String name, String email, String password) async {
+    final trimmedName = name.trim();
+    final trimmedEmail = email.trim();
+    final uc = await _auth.createUserWithEmailAndPassword(
+      email: trimmedEmail,
+      password: password,
+    );
+    await uc.user?.updateDisplayName(trimmedName);
+    try {
+      await uc.user?.sendEmailVerification();
+    } catch (_) {}
+
+    final firstPart =
+        trimmedName.split(' ').first.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+    final prefix = firstPart.isNotEmpty ? firstPart : 'Student';
+    final autoNickname = '$prefix${math.Random().nextInt(1000)}';
+    final uid = uc.user!.uid;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    await _db.collection('users').doc(uid).set(
+      {
+        'avatar': defaultAvatar,
+        'avatarType': 'icon',
+        'nickname': autoNickname,
+        'showInLeaderboard': false,
+        'emailVerified': false,
+        'createdAt': nowIso,
+      },
+      SetOptions(merge: true),
+    );
+    await _db.collection('userStats').doc(uid).set(
+      {
+        'totalPoints': 0,
+        'completedTasks': 0,
+        'currentStreak': 0,
+        'bestStreak': 0,
+        'lastCompletedDate': null,
+        'unlockedAchievements': <String>[],
+        'createdAt': nowIso,
+      },
+      SetOptions(merge: true),
+    );
+    await uc.user?.reload();
+    user = _auth.currentUser;
+    notifyListeners();
+    showToast('Account created! Check your email for verification.', type: 'success');
+    return uc.user;
+  }
+
+  Future<void> resetPassword(String email) async {
+    await _auth.sendPasswordResetEmail(email: email.trim());
+    showToast('Reset link sent! Check inbox + spam.', type: 'success');
+  }
+
+  Future<void> resendVerification() async {
+    final current = _auth.currentUser;
+    if (current == null) {
+      showToast('Please login first', type: 'error');
+      return;
+    }
+    try {
+      await current.sendEmailVerification();
+      showToast('Verification email sent!', type: 'success');
+    } on FirebaseAuthException catch (err) {
+      if (err.code == 'too-many-requests') {
+        showToast('Too many requests. Try again later.', type: 'error');
+      } else {
+        showToast('Error: ${err.message ?? err.code}', type: 'error');
+      }
+    } catch (err) {
+      showToast('Error: $err', type: 'error');
+    }
+  }
+
+  Future<void> refreshUser() async {
+    if (_auth.currentUser == null) return;
+    await _auth.currentUser!.reload();
+    user = _auth.currentUser;
+    notifyListeners();
+    await loadUserProfile(_auth.currentUser!.uid);
+  }
+
+  Future<void> logout() async {
+    await _auth.signOut();
+    showToast('Logged out successfully.', type: 'info');
+  }
+
+  // Tasks Actions (Offline-First + Reminders)
+  Future<bool> addTask({
+    required String title,
+    String? className,
+    String? deadline,
+    String? reminderAt,
+    List<Map<String, dynamic>> subtasks = const [],
+    String notes = '',
+  }) async {
+    final current = _auth.currentUser;
+    if (current == null) {
+      showToast('Please login first!', type: 'error');
+      return false;
+    }
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) {
+      showToast('Please enter a task!', type: 'error');
+      return false;
+    }
+
+    final sanitizedSubtasks = subtasks
+        .where((s) => s['text'] is String && (s['text'] as String).trim().isNotEmpty)
+        .map((s) => {'text': (s['text'] as String).trim(), 'done': s['done'] == true})
+        .toList();
+
+    final payload = <String, dynamic>{
+      'title': cleanTitle,
+      'category': 'Study',
+      'priority': 'medium',
+      'className': (className != null && className.isNotEmpty) ? className : null,
+      'deadline': (deadline != null && deadline.isNotEmpty) ? deadline : null,
+      'deadlineTime': null,
+      'reminderAt': (reminderAt != null && reminderAt.isNotEmpty) ? reminderAt : null,
+      'notes': notes.trim(),
+      'subtasks': sanitizedSubtasks,
+      'userId': current.uid,
+      'userEmail': current.email,
+      'completed': false,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+
+    Future<bool> saveOffline() async {
+      final tempId =
+          'local_${DateTime.now().millisecondsSinceEpoch}_${math.Random().nextInt(99999)}';
+      final localTask = <String, dynamic>{
+        'id': tempId,
+        ...payload,
+        '_pendingSync': true,
+      };
+      allTasks = [localTask, ...allTasks];
+      await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+      await _enqueueOfflineAction({
+        'type': 'ADD_TASK',
+        'tempId': tempId,
+        'payload': payload,
+      });
+      await NotificationService.scheduleTaskReminders(localTask);
+      notifyListeners();
+      _syncWidgetsNow();
+      showToast('Task saved offline. Will sync automatically.', type: 'task-added');
+      return true;
+    }
+
+    if (isOffline) return await saveOffline();
+
+    try {
+      final ref = await _db.collection('tasks').add(payload);
+      await NotificationService.scheduleTaskReminders({'id': ref.id, ...payload});
+      showToast('Task added to your study plan!', type: 'task-added');
+      return true;
+    } catch (err) {
+      if (_isNetworkFailure(err)) return await saveOffline();
+      showToast('Error: $err', type: 'error');
+      return false;
+    }
+  }
+
+  Future<void> updateTask(
+    String taskId, {
+    required String title,
+    String? className,
+    String? deadline,
+    String? reminderAt,
+    String notes = '',
+    List<Map<String, dynamic>> subtasks = const [],
+  }) async {
+    final sanitizedSubtasks = subtasks
+        .where((s) => s['text'] is String && (s['text'] as String).trim().isNotEmpty)
+        .map((s) => {'text': (s['text'] as String).trim(), 'done': s['done'] == true})
+        .toList();
+
+    final patch = <String, dynamic>{
+      'title': title.trim(),
+      'className': (className != null && className.isNotEmpty) ? className : null,
+      'deadline': (deadline != null && deadline.isNotEmpty) ? deadline : null,
+      'deadlineTime': null,
+      'reminderAt': (reminderAt != null && reminderAt.isNotEmpty) ? reminderAt : null,
+      'notes': notes.trim(),
+      'subtasks': sanitizedSubtasks,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+    };
+
+    final existingIdx = allTasks.indexWhere((t) => t['id'] == taskId);
+    final existing = existingIdx != -1 ? allTasks[existingIdx] : null;
+
+    Future<void> saveOffline() async {
+      allTasks = allTasks
+          .map((t) => t['id'] == taskId ? {...t, ...patch, '_pendingSync': true} : t)
+          .toList();
+      await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+      await _enqueueOfflineAction({
+        'type': 'UPDATE_TASK',
+        'taskId': taskId,
+        'payload': patch,
+      });
+      if (existing != null) {
+        await NotificationService.scheduleTaskReminders({...existing, ...patch});
+      }
+      notifyListeners();
+      _syncWidgetsNow();
+      showToast('Updated offline. Will sync when online.', type: 'info');
+    }
+
+    if (isOffline || taskId.startsWith('local_')) {
+      await saveOffline();
+      return;
+    }
+
+    try {
+      await _db.collection('tasks').doc(taskId).update(patch);
+      if (existing != null) {
+        await NotificationService.scheduleTaskReminders({...existing, ...patch});
+      }
+      showToast('Task updated!', type: 'success');
+    } catch (err) {
+      if (_isNetworkFailure(err)) {
+        await saveOffline();
+      } else {
+        rethrow;
+      }
+    }
+  }
+
+  void deleteTask(String taskId) {
+    showConfirm(
+      ConfirmOptions(
+        title: 'Delete Task?',
+        message: 'This task will be permanently deleted.',
+        icon: 'delete-outline',
+        confirmText: 'Delete',
+        danger: true,
+        onConfirm: () async {
+          await NotificationService.cancelTaskReminders(taskId);
+          Future<void> removeLocally() async {
+            allTasks = allTasks.where((t) => t['id'] != taskId).toList();
+            await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+            await _enqueueOfflineAction({'type': 'DELETE_TASK', 'taskId': taskId});
+            notifyListeners();
+            _syncWidgetsNow();
+            showToast('Task deleted offline. Will sync when online.', type: 'task-deleted');
+          }
+
+          if (isOffline || taskId.startsWith('local_')) {
+            await removeLocally();
+            return;
+          }
+
+          try {
+            await _db.collection('tasks').doc(taskId).delete();
+            showToast('Task deleted from your study plan.', type: 'task-deleted');
+          } catch (err) {
+            if (_isNetworkFailure(err)) {
+              await removeLocally();
+            } else {
+              showToast('Error: $err', type: 'error');
+            }
+          }
+        },
+      ),
+    );
+  }
+
+  ({
+    String today,
+    int newStreak,
+    int newBest,
+    int streakBonus,
+    int totalAddedPoints,
+    List<String> currentUnlocked,
+    List<String> newlyUnlocked,
+  }) _computeCompleteStats(int taskPoints, Map<String, dynamic> currentStats) {
+    final today = getTodayStr();
+    final lastDate = currentStats['lastCompletedDate']?.toString();
+    int newStreak = (currentStats['currentStreak'] as num?)?.toInt() ?? 0;
+    final yesterdayStr = getDateStrFromDate(
+      DateTime.now().subtract(const Duration(days: 1)),
+    );
+
+    bool isFirstToday = false;
+    if (lastDate == today) {
+      isFirstToday = false;
+    } else if (lastDate == yesterdayStr) {
+      newStreak += 1;
+      isFirstToday = true;
+    } else {
+      newStreak = 1;
+      isFirstToday = true;
+    }
+
+    final streakBonus = isFirstToday ? getDailyStreakBonus(newStreak) : 0;
+    final totalAddedPoints = taskPoints + streakBonus;
+    final newBest =
+        math.max((currentStats['bestStreak'] as num?)?.toInt() ?? 0, newStreak);
+    final currentUnlocked = ((currentStats['unlockedAchievements'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList();
+
+    final statsCheck = AchievementStatsCheck(
+      completedTasks: ((currentStats['completedTasks'] as num?)?.toInt() ?? 0) + 1,
+      points: ((currentStats['totalPoints'] as num?)?.toInt() ?? 0) + totalAddedPoints,
+      bestStreak: newBest,
+    );
+
+    final newlyUnlocked = <String>[];
+    for (final a in achievements) {
+      if (!currentUnlocked.contains(a.id) && a.check(statsCheck)) {
+        currentUnlocked.add(a.id);
+        newlyUnlocked.add(a.name);
+      }
+    }
+
+    return (
+      today: today,
+      newStreak: newStreak,
+      newBest: newBest,
+      streakBonus: streakBonus,
+      totalAddedPoints: totalAddedPoints,
+      currentUnlocked: currentUnlocked,
+      newlyUnlocked: newlyUnlocked,
+    );
+  }
+
+  Future<void> toggleTask(String taskId, bool currentStatus) async {
+    if (_processingTasks.contains(taskId)) return;
+    _processingTasks.add(taskId);
+    try {
+      final idx = allTasks.indexWhere((t) => t['id'] == taskId);
+      final current = _auth.currentUser;
+      if (idx == -1 || current == null) return;
+      final task = allTasks[idx];
+      final statsNow = Map<String, dynamic>.from(userStats);
+
+      if (currentStatus) {
+        final pts = (task['earnedPoints'] as num?)?.toInt() ?? 0;
+        final newCompleted =
+            math.max(0, ((statsNow['completedTasks'] as num?)?.toInt() ?? 0) - 1);
+        final newPoints =
+            math.max(0, ((statsNow['totalPoints'] as num?)?.toInt() ?? 0) - pts);
+        final tempStats = {
+          'completedTasks': newCompleted,
+          'totalPoints': newPoints,
+          'bestStreak': (statsNow['bestStreak'] as num?)?.toInt() ?? 0,
+          'unlockedAchievements': statsNow['unlockedAchievements'] ?? [],
+        };
+        final validAchievements = recalcAchievementsFromStats(tempStats);
+        final taskPatch = <String, dynamic>{'completed': false, 'earnedPoints': 0};
+
+        Future<void> applyOfflineReopen() async {
+          allTasks = allTasks
+              .map((t) => t['id'] == taskId ? {...t, ...taskPatch, '_pendingSync': true} : t)
+              .toList();
+          final updatedStats = {
+            ...statsNow,
+            'totalPoints': newPoints,
+            'completedTasks': newCompleted,
+            'unlockedAchievements': validAchievements,
+          };
+          userStats = updatedStats;
+          totalEarnedPoints = newPoints;
+          unlockedAchievements = validAchievements;
+          await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+          await _saveJsonPref(StorageKeys.statsCache, updatedStats);
+          await _enqueueOfflineAction({
+            'type': 'TOGGLE_TASK',
+            'taskId': taskId,
+            'taskPatch': taskPatch,
+            'statsDelta': {
+              'pointsDelta': -pts,
+              'completedDelta': -1,
+              'currentStreak': statsNow['currentStreak'] ?? 0,
+              'bestStreak': statsNow['bestStreak'] ?? 0,
+              'lastCompletedDate': statsNow['lastCompletedDate'],
+              'unlockedAchievements': validAchievements,
+            },
+          });
+          await NotificationService.scheduleTaskReminders({...task, ...taskPatch});
+          notifyListeners();
+          _syncWidgetsNow();
+          showToast('Task reopened offline.', type: 'info');
+        }
+
+        if (isOffline || taskId.startsWith('local_')) {
+          await applyOfflineReopen();
+          return;
+        }
+
+        try {
+          await _db.collection('tasks').doc(taskId).update(taskPatch);
+          if (statsNow['totalPoints'] != null) {
+            await _db.collection('userStats').doc(current.uid).set(
+              {
+                'totalPoints': newPoints,
+                'completedTasks': newCompleted,
+                'unlockedAchievements': validAchievements,
+                'updatedAt': DateTime.now().toUtc().toIso8601String(),
+              },
+              SetOptions(merge: true),
+            );
+          }
+          await NotificationService.scheduleTaskReminders({...task, ...taskPatch});
+          showToast('Task reopened.', type: 'info');
+        } catch (err) {
+          if (_isNetworkFailure(err)) {
+            await applyOfflineReopen();
+          } else {
+            rethrow;
+          }
+        }
+      } else {
+        await NotificationService.cancelTaskReminders(taskId);
+        final ptsInfo = calculatePoints(task['deadline']?.toString());
+        final res = _computeCompleteStats(ptsInfo.points, statsNow);
+
+        final completedAt = DateTime.now().toUtc().toIso8601String();
+        final nextTreeHealth = math.min(100, treeHealth + 25);
+        final taskPatch = <String, dynamic>{
+          'completed': true,
+          'earnedPoints': res.totalAddedPoints,
+          'completedAt': completedAt,
+        };
+
+        final msg = res.streakBonus > 0
+            ? '+${ptsInfo.points} pts (${ptsInfo.label}) + ${res.streakBonus} streak bonus!'
+            : '+${res.totalAddedPoints} pts (${ptsInfo.label})';
+
+        Future<void> applyTreeBoostLocal() async {
+          lastStudyActivityAt = completedAt;
+          treeHealth = nextTreeHealth;
+          treePulseKey += 1;
+          await _saveJsonPref(StorageKeys.treeState, {
+            'treeHealth': nextTreeHealth,
+            'lastStudyActivityAt': completedAt,
+          });
+        }
+
+        Future<void> applyOfflineComplete() async {
+          final newTotal = ((statsNow['totalPoints'] as num?)?.toInt() ?? 0) + res.totalAddedPoints;
+          final newComp = ((statsNow['completedTasks'] as num?)?.toInt() ?? 0) + 1;
+          allTasks = allTasks
+              .map((t) => t['id'] == taskId ? {...t, ...taskPatch, '_pendingSync': true} : t)
+              .toList();
+          final updatedStats = {
+            ...statsNow,
+            'totalPoints': newTotal,
+            'completedTasks': newComp,
+            'currentStreak': res.newStreak,
+            'bestStreak': res.newBest,
+            'lastCompletedDate': res.today,
+            'unlockedAchievements': res.currentUnlocked,
+            'lastStudyActivityAt': completedAt,
+            'treeHealth': nextTreeHealth,
+          };
+          userStats = updatedStats;
+          totalEarnedPoints = newTotal;
+          unlockedAchievements = res.currentUnlocked;
+          await applyTreeBoostLocal();
+          await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+          await _saveJsonPref(StorageKeys.statsCache, updatedStats);
+          await _enqueueOfflineAction({
+            'type': 'TOGGLE_TASK',
+            'taskId': taskId,
+            'taskPatch': taskPatch,
+            'statsDelta': {
+              'pointsDelta': res.totalAddedPoints,
+              'completedDelta': 1,
+              'currentStreak': res.newStreak,
+              'bestStreak': res.newBest,
+              'lastCompletedDate': res.today,
+              'unlockedAchievements': res.currentUnlocked,
+              'lastStudyActivityAt': completedAt,
+              'treeHealth': nextTreeHealth,
+            },
+          });
+          notifyListeners();
+          _syncWidgetsNow();
+          showToast('$msg (Saved offline)', type: 'task-completed');
+        }
+
+        if (isOffline || taskId.startsWith('local_')) {
+          await applyOfflineComplete();
+          return;
+        }
+
+        try {
+          await applyTreeBoostLocal();
+          notifyListeners();
+          await _db.collection('tasks').doc(taskId).update(taskPatch);
+          await _db.collection('userStats').doc(current.uid).set(
+            {
+              'totalPoints': FieldValue.increment(res.totalAddedPoints),
+              'completedTasks': FieldValue.increment(1),
+              'currentStreak': res.newStreak,
+              'bestStreak': res.newBest,
+              'lastCompletedDate': res.today,
+              'unlockedAchievements': res.currentUnlocked,
+              'lastStudyActivityAt': completedAt,
+              'treeHealth': nextTreeHealth,
+              'updatedAt': completedAt,
+            },
+            SetOptions(merge: true),
+          );
+          if (res.newlyUnlocked.isNotEmpty) {
+            showToast('Achievement Unlocked: ${res.newlyUnlocked.first}!',
+                type: 'achievement');
+          } else {
+            showToast(msg, type: 'task-completed');
+          }
+        } catch (err) {
+          if (_isNetworkFailure(err)) {
+            await applyOfflineComplete();
+          } else {
+            rethrow;
+          }
+        }
+      }
+    } catch (err) {
+      showToast('Error: $err', type: 'error');
+    } finally {
+      _processingTasks.remove(taskId);
+    }
+  }
+
+  void clearCompletedTasks() {
+    final list = allTasks.where((t) => t['completed'] == true).toList();
+    if (list.isEmpty) {
+      showToast('No completed tasks to clear!', type: 'info');
+      return;
+    }
+    showConfirm(
+      ConfirmOptions(
+        title: 'Clear Completed?',
+        message: 'Delete ${list.length} completed tasks? Your points will be kept.',
+        icon: 'broom',
+        confirmText: 'Clear',
+        danger: true,
+        onConfirm: () async {
+          for (final t in list) {
+            await NotificationService.cancelTaskReminders(t['id']?.toString());
+          }
+          Future<void> removeOffline() async {
+            final ids = list.map((t) => t['id']).toSet();
+            allTasks = allTasks.where((t) => !ids.contains(t['id'])).toList();
+            await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+            for (final t in list) {
+              await _enqueueOfflineAction({'type': 'DELETE_TASK', 'taskId': t['id']});
+            }
+            notifyListeners();
+            _syncWidgetsNow();
+            showToast('Cleared ${list.length} tasks offline.', type: 'task-deleted');
+          }
+
+          if (isOffline) {
+            await removeOffline();
+            return;
+          }
+
+          try {
+            final batch = _db.batch();
+            for (final t in list) {
+              final id = t['id']?.toString() ?? '';
+              if (!id.startsWith('local_')) {
+                batch.delete(_db.collection('tasks').doc(id));
+              }
+            }
+            await batch.commit();
+            showToast('Cleared ${list.length} completed tasks.', type: 'task-deleted');
+          } catch (err) {
+            if (_isNetworkFailure(err)) {
+              await removeOffline();
+            } else {
+              showToast('Error: $err', type: 'error');
+            }
+          }
+        },
+      ),
+    );
+  }
+
+  // Classes Actions
+  Future<void> addClass(String name) async {
+    final current = _auth.currentUser;
+    if (current == null) return;
+    final clean = name.trim();
+    if (clean.isEmpty) return;
+    if (allClasses.any(
+        (c) => (c['name']?.toString() ?? '').toLowerCase() == clean.toLowerCase())) {
+      throw Exception('This class already exists!');
+    }
+    final payload = <String, dynamic>{
+      'name': clean,
+      'userId': current.uid,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+
+    Future<void> addOffline() async {
+      final tempId = 'local_cls_${DateTime.now().millisecondsSinceEpoch}';
+      final updated = [...allClasses, {'id': tempId, ...payload}];
+      updated.sort(
+          (a, b) => (a['name']?.toString() ?? '').compareTo(b['name']?.toString() ?? ''));
+      allClasses = updated;
+      await _saveJsonPref(StorageKeys.classesCache, updated);
+      await _enqueueOfflineAction({'type': 'ADD_CLASS', 'payload': payload});
+      notifyListeners();
+      showToast('Class saved offline.', type: 'info');
+    }
+
+    if (isOffline) {
+      await addOffline();
+      return;
+    }
+
+    try {
+      await _db.collection('classes').add(payload);
+      showToast('Class added!', type: 'success');
+    } catch (err) {
+      if (_isNetworkFailure(err)) {
+        await addOffline();
+      } else {
+        rethrow;
+      }
+    }
+  }
+
+  void deleteClass(String classId) {
+    final idx = allClasses.indexWhere((c) => c['id'] == classId);
+    if (idx == -1) return;
+    final cls = allClasses[idx];
+    showConfirm(
+      ConfirmOptions(
+        title: 'Delete Class?',
+        message: 'Delete "${cls['name']}"? Tasks will not be deleted.',
+        icon: 'delete-outline',
+        confirmText: 'Delete',
+        danger: true,
+        onConfirm: () async {
+          Future<void> removeOffline() async {
+            allClasses = allClasses.where((c) => c['id'] != classId).toList();
+            await _saveJsonPref(StorageKeys.classesCache, allClasses);
+            await _enqueueOfflineAction({'type': 'DELETE_CLASS', 'classId': classId});
+            notifyListeners();
+            showToast('Class deleted offline.', type: 'info');
+          }
+
+          if (isOffline || classId.startsWith('local_')) {
+            await removeOffline();
+            return;
+          }
+
+          try {
+            await _db.collection('classes').doc(classId).delete();
+            showToast('Class deleted.', type: 'info');
+          } catch (err) {
+            if (_isNetworkFailure(err)) {
+              await removeOffline();
+            } else {
+              showToast('Error: $err', type: 'error');
+            }
+          }
+        },
+      ),
+    );
+  }
+
+  // Profile Actions
+  Future<void> updateDisplayName(String newName) async {
+    final current = _auth.currentUser;
+    if (current == null) return;
+    await current.updateDisplayName(newName.trim());
+    await current.reload();
+    user = _auth.currentUser;
+    notifyListeners();
+    showToast('Display name updated!', type: 'success');
+  }
+
+  Future<void> updateNickname(String newNick) async {
+    final current = _auth.currentUser;
+    if (current == null) return;
+    await _db.collection('users').doc(current.uid).set(
+      {
+        'nickname': newNick.trim(),
+        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      },
+      SetOptions(merge: true),
+    );
+    userProfile = {...userProfile, 'nickname': newNick.trim()};
+    notifyListeners();
+    showToast('Nickname updated!', type: 'success');
+  }
+
+  Future<void> updateAvatar(String avatar, [String avatarType = 'icon']) async {
+    final current = _auth.currentUser;
+    if (current == null) return;
+    await _db.collection('users').doc(current.uid).set(
+      {
+        'avatar': avatar,
+        'avatarType': avatarType,
+        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      },
+      SetOptions(merge: true),
+    );
+    userProfile = {...userProfile, 'avatar': avatar, 'avatarType': avatarType};
+    notifyListeners();
+    showToast(
+      avatarType == 'photo' ? 'Profile photo updated!' : 'Avatar icon updated!',
+      type: 'success',
+    );
+  }
+
+  Future<void> toggleLeaderboardVisibility() async {
+    final current = _auth.currentUser;
+    if (current == null) return;
+    final newValue = userProfile['showInLeaderboard'] != true;
+    try {
+      await _db.collection('users').doc(current.uid).set(
+        {
+          'showInLeaderboard': newValue,
+          'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        },
+        SetOptions(merge: true),
+      );
+      userProfile = {...userProfile, 'showInLeaderboard': newValue};
+      notifyListeners();
+      showToast(
+        newValue ? 'Visible on leaderboard' : 'Hidden from leaderboard',
+        type: newValue ? 'success' : 'info',
+      );
+    } catch (err) {
+      showToast('Error: $err', type: 'error');
+    }
+  }
+
+  Future<void> changePassword(String currentPw, String newPw) async {
+    final current = _auth.currentUser;
+    if (current == null || current.email == null) {
+      throw Exception('Please login first!');
+    }
+    final cred = EmailAuthProvider.credential(
+      email: current.email!,
+      password: currentPw,
+    );
+    await current.reauthenticateWithCredential(cred);
+    await current.updatePassword(newPw);
+    showToast('Password updated!', type: 'success');
+  }
+
+  Future<void> exportTasksCsv() async {
+    if (allTasks.isEmpty) {
+      showToast('No data to export', type: 'info');
+      return;
+    }
+    const headers = [
+      'Title',
+      'Class',
+      'Deadline',
+      'Reminder',
+      'Status',
+      'Points Earned',
+      'Priority',
+      'Created Date',
+      'Completed Date',
+      'Notes',
+      'Subtasks',
+    ];
+
+    String csvEscape(dynamic val) {
+      final s = val?.toString() ?? '';
+      if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+        return '"${s.replaceAll('"', '""')}"';
+      }
+      return s;
+    }
+
+    final buffer = StringBuffer('\uFEFF');
+    buffer.writeln(headers.map(csvEscape).join(','));
+
+    for (final t in allTasks) {
+      final subtasks = (t['subtasks'] as List?) ?? [];
+      final subtasksStr = subtasks
+          .map((s) => '${s['done'] == true ? '[x]' : '[ ]'} ${s['text'] ?? ''}')
+          .join(' | ');
+      final createdDt = t['createdAt'] != null
+          ? DateTime.tryParse(t['createdAt'].toString())?.toLocal()
+          : null;
+      final completedDt = t['completedAt'] != null
+          ? DateTime.tryParse(t['completedAt'].toString())?.toLocal()
+          : null;
+
+      final row = [
+        t['title'] ?? '',
+        t['className'] ?? 'No class',
+        t['deadline'] ?? 'No deadline',
+        t['reminderAt'] != null
+            ? formatReminderDisplay(t['reminderAt'])
+            : (t['deadlineTime'] ?? ''),
+        t['completed'] == true ? 'Completed' : 'Pending',
+        t['completed'] == true
+            ? (t['earnedPoints'] ?? 0)
+            : calculatePoints(t['deadline']?.toString()).points,
+        t['priority'] ?? 'medium',
+        createdDt != null ? DateFormat('y-MM-dd HH:mm').format(createdDt) : '',
+        completedDt != null ? DateFormat('y-MM-dd HH:mm').format(completedDt) : '',
+        (t['notes']?.toString() ?? '').replaceAll('\n', ' '),
+        subtasksStr,
+      ];
+      buffer.writeln(row.map(csvEscape).join(','));
+    }
+
+    final filename = 'study-planner-${getTodayStr()}.csv';
+    try {
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/$filename');
+      await file.writeAsString(buffer.toString(), encoding: utf8);
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'text/csv')],
+        subject: 'Export Study Planner Tasks',
+      );
+      showToast('Exported to Excel (CSV)!', type: 'success');
+    } catch (err) {
+      showToast('Export error: $err', type: 'error');
+    }
+  }
+
+  // News Actions (Admin)
+  Future<void> addNews({
+    required String title,
+    required String content,
+    String? icon,
+    String? downloadUrl,
+  }) async {
+    final current = _auth.currentUser;
+    if (current == null || !isAdmin) throw Exception('Unauthorized');
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    await _db.collection('news').add({
+      'title': title.trim(),
+      'content': content.trim(),
+      'icon': (icon != null && icon.isNotEmpty) ? icon : 'bullhorn',
+      'downloadUrl':
+          (downloadUrl != null && downloadUrl.trim().isNotEmpty) ? downloadUrl.trim() : null,
+      'authorId': current.uid,
+      'createdAt': nowIso,
+      'updatedAt': nowIso,
+    });
+    showToast('News published!', type: 'success');
+  }
+
+  Future<void> updateNews(
+    String newsId, {
+    required String title,
+    required String content,
+    String? icon,
+    String? downloadUrl,
+  }) async {
+    final current = _auth.currentUser;
+    if (current == null || !isAdmin) throw Exception('Unauthorized');
+    await _db.collection('news').doc(newsId).update({
+      'title': title.trim(),
+      'content': content.trim(),
+      'icon': (icon != null && icon.isNotEmpty) ? icon : 'bullhorn',
+      'downloadUrl':
+          (downloadUrl != null && downloadUrl.trim().isNotEmpty) ? downloadUrl.trim() : null,
+      'authorId': current.uid,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+    });
+    showToast('News updated!', type: 'success');
+  }
+
+  void deleteNews(String newsId) {
+    showConfirm(
+      ConfirmOptions(
+        title: 'Delete News?',
+        message: 'This news post will be permanently deleted.',
+        icon: 'delete-outline',
+        confirmText: 'Delete',
+        danger: true,
+        onConfirm: () async {
+          try {
+            await _db.collection('news').doc(newsId).delete();
+            showToast('News deleted.', type: 'info');
+          } catch (err) {
+            showToast('Error: $err', type: 'error');
+          }
+        },
+      ),
+    );
+  }
+
+  Future<List<LeaderboardRow>> fetchLeaderboard() async {
+    final usersSnap = await _db.collection('users').get();
+    final leaderboardData = <LeaderboardRow>[];
+    for (final userDoc in usersSnap.docs) {
+      final userData = userDoc.data();
+      if (userData['showInLeaderboard'] != true) continue;
+      final statsSnap = await _db.collection('userStats').doc(userDoc.id).get();
+      if (!statsSnap.exists || statsSnap.data() == null) continue;
+      final statsData = statsSnap.data()!;
+      leaderboardData.add(
+        LeaderboardRow(
+          uid: userDoc.id,
+          nickname: userData['nickname']?.toString() ?? 'Anonymous',
+          avatar: userData['avatar']?.toString() ?? defaultAvatar,
+          avatarType: userData['avatarType']?.toString() ?? 'auto',
+          points: (statsData['totalPoints'] as num?)?.toInt() ?? 0,
+          completedTasks: (statsData['completedTasks'] as num?)?.toInt() ?? 0,
+          bestStreak: (statsData['bestStreak'] as num?)?.toInt() ?? 0,
+        ),
+      );
+    }
+    leaderboardData.sort((a, b) => b.points.compareTo(a.points));
+    return leaderboardData.take(100).toList();
+  }
+
+  Future<void> verifyDeletePassword(String password) async {
+    final current = _auth.currentUser;
+    if (current == null || current.email == null) {
+      throw Exception('Please login first');
+    }
+    final cred = EmailAuthProvider.credential(
+      email: current.email!,
+      password: password,
+    );
+    await current.reauthenticateWithCredential(cred);
+  }
+
+  Future<void> deleteAccountForever(void Function(int pct, String msg) onProgress) async {
+    final current = _auth.currentUser;
+    if (current == null) throw Exception('Not authenticated');
+    _isDeletingAccount = true;
+    try {
+      onProgress(10, 'Deleting tasks...');
+      final tasksSnap =
+          await _db.collection('tasks').where('userId', isEqualTo: current.uid).get();
+      if (tasksSnap.docs.isNotEmpty) {
+        final batch = _db.batch();
+        for (final d in tasksSnap.docs) {
+          batch.delete(d.reference);
+        }
+        await batch.commit();
+      }
+
+      onProgress(30, 'Deleting classes...');
+      final classesSnap =
+          await _db.collection('classes').where('userId', isEqualTo: current.uid).get();
+      if (classesSnap.docs.isNotEmpty) {
+        final batch = _db.batch();
+        for (final d in classesSnap.docs) {
+          batch.delete(d.reference);
+        }
+        await batch.commit();
+      }
+
+      onProgress(50, 'Deleting stats...');
+      await _db.collection('userStats').doc(current.uid).delete();
+
+      onProgress(70, 'Deleting profile...');
+      await _db.collection('users').doc(current.uid).delete();
+
+      onProgress(90, 'Deleting account...');
+      await current.delete();
+
+      onProgress(100, 'Account deleted!');
+      accountDeleted = true;
+      showProfile = false;
+      notifyListeners();
+    } finally {
+      _isDeletingAccount = false;
+    }
+  }
+
+  void openAddTaskWithDate(String dateStr) {
+    prefilledDeadline = dateStr;
+    showProfile = false;
+    activeTab = 'dashboard';
+    addTaskModalVisible = true;
+    notifyListeners();
+    final dt = DateTime.tryParse('${dateStr}T00:00:00');
+    final dateLabel = dt != null ? DateFormat('EEEE, MMM d').format(dt) : dateStr;
+    showToast('Adding task for $dateLabel', type: 'info');
+  }
+}

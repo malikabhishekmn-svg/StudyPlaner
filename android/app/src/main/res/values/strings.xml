@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Study Planner</string>
+    <string name="widget_tasks_desc">View pending study tasks and check them off directly from your home screen.</string>
+    <string name="widget_countdown_desc">Track your G.C.E. A/L Exam countdown and Study Tree health.</string>
+    <string name="widget_calendar_desc">Monthly study calendar showing pending, completed, and overdue tasks.</string>
+</resources>

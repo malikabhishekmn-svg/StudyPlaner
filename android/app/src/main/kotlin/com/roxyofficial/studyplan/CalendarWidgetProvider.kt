@@ -1,0 +1,177 @@
+package com.roxyofficial.studyplan
+
+import android.appwidget.AppWidgetManager
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.widget.RemoteViews
+import es.antonborri.home_widget.HomeWidgetLaunchIntent
+import es.antonborri.home_widget.HomeWidgetProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+
+class CalendarWidgetProvider : HomeWidgetProvider() {
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        widgetData: SharedPreferences
+    ) {
+        val raw = widgetData.getString("widget_calendar_json", null)
+        val json = try {
+            if (!raw.isNullOrEmpty()) JSONObject(raw) else buildFallbackCalendar()
+        } catch (_: Exception) {
+            buildFallbackCalendar()
+        }
+
+        val monthTitle = json.optString("monthTitle", "Calendar")
+        val todayDayLabel = json.optString("todayDayLabel", "Today")
+        val weeksArr = json.optJSONArray("weeks") ?: JSONArray()
+
+        val gridBitmap = drawCalendarBitmap(weeksArr)
+
+        appWidgetIds.forEach { widgetId ->
+            val views = RemoteViews(context.packageName, R.layout.widget_calendar)
+            val launchIntent = HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java)
+            views.setOnClickPendingIntent(R.id.widget_calendar_root, launchIntent)
+
+            views.setTextViewText(R.id.calendar_month_title, monthTitle)
+            views.setTextViewText(R.id.calendar_today_pill, todayDayLabel)
+            views.setImageViewBitmap(R.id.calendar_grid_image, gridBitmap)
+
+            appWidgetManager.updateAppWidget(widgetId, views)
+        }
+    }
+
+    private fun buildFallbackCalendar(): JSONObject {
+        val cal = Calendar.getInstance()
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH)
+        val todayDay = cal.get(Calendar.DAY_OF_MONTH)
+
+        val monthFmt = SimpleDateFormat("MMMM yyyy", Locale.US)
+        val dayFmt = SimpleDateFormat("EEE d", Locale.US)
+
+        val firstCal = Calendar.getInstance().apply { set(year, month, 1) }
+        val firstDayOfWeek = firstCal.get(Calendar.DAY_OF_WEEK) - 1 // 0=Sun..6=Sat
+        val daysInMonth = firstCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val prevCal = Calendar.getInstance().apply { set(year, month - 1, 1) }
+        val daysInPrev = prevCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+
+        val cells = mutableListOf<JSONObject>()
+        for (i in firstDayOfWeek - 1 downTo 0) {
+            cells.add(JSONObject().apply {
+                put("day", daysInPrev - i)
+                put("otherMonth", true)
+            })
+        }
+        for (d in 1..daysInMonth) {
+            cells.add(JSONObject().apply {
+                put("day", d)
+                put("otherMonth", false)
+                put("isToday", d == todayDay)
+            })
+        }
+        val rem = (7 - (cells.size % 7)) % 7
+        for (i in 1..rem) {
+            cells.add(JSONObject().apply {
+                put("day", i)
+                put("otherMonth", true)
+            })
+        }
+
+        val weeks = JSONArray()
+        for (i in cells.indices step 7) {
+            val row = JSONArray()
+            for (j in 0 until 7) {
+                if (i + j < cells.size) row.put(cells[i + j])
+            }
+            weeks.put(row)
+        }
+
+        return JSONObject().apply {
+            put("monthTitle", monthFmt.format(cal.time))
+            put("todayDayLabel", dayFmt.format(cal.time))
+            put("weeks", weeks)
+        }
+    }
+
+    private fun drawCalendarBitmap(weeksArr: JSONArray): Bitmap {
+        val width = 630
+        val numWeeks = maxOf(1, weeksArr.length())
+        val height = 420
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val colW = width / 7f
+        val rowH = height / numWeeks.toFloat()
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = 24f
+        }
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        for (w in 0 until weeksArr.length()) {
+            val week = weeksArr.optJSONArray(w) ?: continue
+            for (c in 0 until minOf(7, week.length())) {
+                val cell = week.optJSONObject(c) ?: continue
+                val day = cell.optInt("day", 0)
+                val otherMonth = cell.optBoolean("otherMonth", false)
+                val isToday = cell.optBoolean("isToday", false)
+                val dotColorStr = if (cell.isNull("dotColor")) "" else cell.optString("dotColor", "")
+
+                val cx = c * colW + colW / 2f
+                val cy = w * rowH + rowH / 2f
+
+                if (otherMonth) {
+                    textPaint.color = Color.parseColor("#475569")
+                    textPaint.typeface = Typeface.DEFAULT
+                    textPaint.textSize = 21f
+                    canvas.drawText(if (day > 0) day.toString() else "", cx, cy + 7f, textPaint)
+                } else {
+                    if (isToday) {
+                        bgPaint.color = Color.parseColor("#3B82F6")
+                        val rect = RectF(
+                            c * colW + 4f,
+                            w * rowH + 4f,
+                            (c + 1) * colW - 4f,
+                            (w + 1) * rowH - 4f
+                        )
+                        canvas.drawRoundRect(rect, 16f, 16f, bgPaint)
+                    }
+
+                    textPaint.color = Color.parseColor(if (isToday) "#FFFFFF" else "#E2E8F0")
+                    textPaint.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    textPaint.textSize = 24f
+                    val textY = if (dotColorStr.isNotEmpty()) cy + 3f else cy + 8f
+                    canvas.drawText(day.toString(), cx, textY, textPaint)
+
+                    if (dotColorStr.isNotEmpty()) {
+                        dotPaint.color = if (isToday) {
+                            Color.WHITE
+                        } else {
+                            try {
+                                Color.parseColor(dotColorStr)
+                            } catch (_: Exception) {
+                                Color.parseColor("#F59E0B")
+                            }
+                        }
+                        canvas.drawCircle(cx, cy + 20f, 5f, dotPaint)
+                    }
+                }
+            }
+        }
+        return bmp
+    }
+}

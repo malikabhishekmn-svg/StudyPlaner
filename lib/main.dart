@@ -1,0 +1,389 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/material.dart';
+import 'package:lucide_icons/lucide_icons.dart';
+import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
+import 'package:provider/provider.dart';
+import 'constants/theme.dart';
+import 'firebase_options.dart';
+import 'providers/app_provider.dart';
+import 'screens/achievements_screen.dart';
+import 'screens/auth_screen.dart';
+import 'screens/calendar_screen.dart';
+import 'screens/leaderboard_screen.dart';
+import 'screens/news_screen.dart';
+import 'screens/profile_screen.dart';
+import 'screens/stats_screen.dart';
+import 'screens/tasks_screen.dart';
+import 'screens/thank_you_screen.dart';
+import 'widgets/avatar_view.dart';
+import 'widgets/confirm_modal.dart';
+import 'widgets/toast_banner.dart';
+import 'widgets/update_banner.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+  runApp(
+    ChangeNotifierProvider(
+      create: (_) => AppProvider(),
+      child: const StudyPlannerApp(),
+    ),
+  );
+}
+
+class StudyPlannerApp extends StatefulWidget {
+  const StudyPlannerApp({super.key});
+
+  @override
+  State<StudyPlannerApp> createState() => _StudyPlannerAppState();
+}
+
+class _StudyPlannerAppState extends State<StudyPlannerApp> {
+  String _authInitialMode = 'login';
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppProvider>();
+    final colors = app.colors;
+
+    return MaterialApp(
+      title: 'Study Planner',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: colors.isDark ? Brightness.dark : Brightness.light,
+        scaffoldBackgroundColor: colors.bg,
+        colorScheme: colors.isDark
+            ? ColorScheme.dark(
+                primary: colors.blue,
+                surface: colors.bgCard,
+              )
+            : ColorScheme.light(
+                primary: colors.blue,
+                surface: colors.bgCard,
+              ),
+      ),
+      home: Stack(
+        children: [
+          _buildRootScreen(app, colors),
+          const ToastBanner(),
+          const ConfirmModalOverlay(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRootScreen(AppProvider app, AppColors colors) {
+    if (app.authLoading) {
+      return Scaffold(
+        backgroundColor: colors.bg,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF3B6DF6), Color(0xFF482C93)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                alignment: Alignment.center,
+                child: Icon(MdiIcons.bookOpenPageVariant,
+                    size: 34, color: Colors.white),
+              ),
+              const SizedBox(height: 16),
+              CircularProgressIndicator(color: colors.blue),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (app.accountDeleted) {
+      return ThankYouScreen(
+        onCreateNew: () => setState(() => _authInitialMode = 'signup'),
+      );
+    }
+
+    if (app.user == null) {
+      return AuthScreen(initialMode: _authInitialMode);
+    }
+
+    return const _MainShell();
+  }
+}
+
+class _MainShell extends StatelessWidget {
+  const _MainShell();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppProvider>();
+    final colors = app.colors;
+
+    final tabs = [
+      (id: 'dashboard', label: 'Tasks', icon: LucideIcons.checkSquare),
+      (id: 'calendar', label: 'Calendar', icon: LucideIcons.calendar),
+      (id: 'stats', label: 'Stats', icon: LucideIcons.barChart2),
+      (id: 'achievements', label: 'Badges', icon: LucideIcons.award),
+      (id: 'leaderboard', label: 'Rank', icon: LucideIcons.trophy),
+      (id: 'news', label: 'News', icon: LucideIcons.megaphone),
+    ];
+
+    Widget bodyContent;
+    if (app.showProfile) {
+      bodyContent = ProfileScreen(onBack: () => app.setShowProfile(false));
+    } else {
+      Widget tabScreen;
+      switch (app.activeTab) {
+        case 'calendar':
+          tabScreen = const CalendarScreen();
+          break;
+        case 'stats':
+          tabScreen = const StatsScreen();
+          break;
+        case 'achievements':
+          tabScreen = const AchievementsScreen();
+          break;
+        case 'leaderboard':
+          tabScreen = const LeaderboardScreen();
+          break;
+        case 'news':
+          tabScreen = const NewsScreen();
+          break;
+        case 'dashboard':
+        default:
+          tabScreen = const TasksScreen();
+      }
+
+      bodyContent = SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const UpdateBanner(),
+                tabScreen,
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: colors.bg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            // TOP HEADER
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+              decoration: BoxDecoration(
+                color: colors.bgCard,
+                border: Border(bottom: BorderSide(color: colors.border)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF3B6DF6), Color(0xFF482C93)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(MdiIcons.bookOpenPageVariant,
+                        size: 20, color: Colors.white),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Study Planner',
+                          style: TextStyle(
+                            color: colors.textPrimary,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        if (app.isOffline || app.pendingSyncCount > 0)
+                          Row(
+                            children: [
+                              Icon(
+                                app.isOffline
+                                    ? MdiIcons.cloudOffOutline
+                                    : MdiIcons.cloudSyncOutline,
+                                size: 11,
+                                color: app.isOffline
+                                    ? colors.orange
+                                    : colors.blue,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                app.isOffline
+                                    ? 'Offline (${app.pendingSyncCount} pending)'
+                                    : 'Syncing ${app.pendingSyncCount}...',
+                                style: TextStyle(
+                                  color: app.isOffline
+                                      ? colors.orange
+                                      : colors.blue,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: colors.goldBg,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      border: Border.all(color: colors.goldBorder),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(MdiIcons.star, size: 13, color: colors.gold),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${app.totalEarnedPoints}',
+                          style: TextStyle(
+                            color: colors.goldLight,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: () => app.setShowProfile(!app.showProfile),
+                    borderRadius: BorderRadius.circular(20),
+                    child: AvatarView(
+                      avatar: app.userProfile['avatar']?.toString(),
+                      avatarType:
+                          app.userProfile['avatarType']?.toString() ?? 'auto',
+                      size: 38,
+                      showOnlineDot: !app.isOffline,
+                      borderColor: app.showProfile ? colors.blue : null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // CONTENT
+            Expanded(
+              child: app.showProfile
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 640),
+                          child: bodyContent,
+                        ),
+                      ),
+                    )
+                  : bodyContent,
+            ),
+
+            // BOTTOM NAVIGATION BAR
+            if (!app.showProfile)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                decoration: BoxDecoration(
+                  color: colors.bgCard,
+                  border: Border(top: BorderSide(color: colors.border)),
+                ),
+                child: Row(
+                  children: tabs.map((tab) {
+                    final active = app.activeTab == tab.id;
+                    final showDot = tab.id == 'news' && app.hasUnreadNews;
+                    return Expanded(
+                      child: InkWell(
+                        onTap: () => app.setActiveTab(tab.id),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          decoration: BoxDecoration(
+                            color: active ? colors.blueBg : Colors.transparent,
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Icon(
+                                    tab.icon,
+                                    size: 18,
+                                    color:
+                                        active ? colors.blue : colors.textMuted,
+                                  ),
+                                  if (showDot)
+                                    Positioned(
+                                      top: -2,
+                                      right: -4,
+                                      child: Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          color: colors.red,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                tab.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color:
+                                      active ? colors.blue : colors.textMuted,
+                                  fontSize: 10,
+                                  fontWeight: active
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

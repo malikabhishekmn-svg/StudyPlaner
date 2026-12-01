@@ -1,0 +1,395 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
+import 'package:home_widget/home_widget.dart';
+import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../constants/game_config.dart';
+import '../utils/helpers.dart';
+import '../utils/study_tree.dart';
+import 'notification_service.dart';
+
+const String widgetTasksSnapshotKey = 'studyPlannerWidgetSnapshot';
+const String tasksCacheKey = 'studyPlannerTasks';
+const String statsCacheKey = 'studyPlannerStats';
+const String offlineQueueKey = 'studyPlannerOfflineQueue';
+const String examConfigKey = 'studyPlannerExamConfig';
+const String treeStateKey = 'studyPlannerTreeState';
+
+@pragma('vm:entry-point')
+Future<void> widgetBackgroundCallback(Uri? uri) async {
+  if (uri == null) return;
+  if (uri.host == 'toggle_task' || uri.pathSegments.contains('toggle_task')) {
+    final taskId = uri.queryParameters['taskId'];
+    if (taskId != null && taskId.isNotEmpty) {
+      await WidgetService.handleWidgetToggleTask(taskId);
+    }
+  }
+}
+
+class WidgetService {
+  static bool _registered = false;
+
+  static Future<void> initialize() async {
+    if (kIsWeb || _registered) return;
+    _registered = true;
+    try {
+      await HomeWidget.registerInteractivityCallback(widgetBackgroundCallback);
+    } catch (e) {
+      debugPrint('HomeWidget callback registration error: $e');
+    }
+  }
+
+  static Map<String, dynamic> buildCalendarWeeks(List<Map<String, dynamic>> allTasks) {
+    final now = DateTime.now();
+    final year = now.year;
+    final month = now.month;
+    final todayStr = getTodayStr();
+
+    final firstWeekday = DateTime(year, month, 1).weekday; // 1=Mon..7=Sun
+    final firstDaySunIndex = firstWeekday % 7; // 0=Sun..6=Sat
+    final daysInMonth = DateTime(year, month + 1, 0).day;
+    final daysInPrevMonth = DateTime(year, month, 0).day;
+
+    final byDate = <String, List<Map<String, dynamic>>>{};
+    for (final t in allTasks) {
+      final dl = t['deadline']?.toString();
+      if (dl == null || dl.isEmpty) continue;
+      byDate.putIfAbsent(dl, () => []).add(t);
+    }
+
+    final cells = <Map<String, dynamic>>[];
+    for (int i = firstDaySunIndex - 1; i >= 0; i--) {
+      cells.add({'day': daysInPrevMonth - i, 'otherMonth': true});
+    }
+
+    for (int d = 1; d <= daysInMonth; d++) {
+      final dateStr =
+          '$year-${month.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+      final list = byDate[dateStr] ?? [];
+      String? dotColor;
+      if (list.isNotEmpty) {
+        final hasOverdue =
+            list.any((t) => t['completed'] != true && dateStr.compareTo(todayStr) < 0);
+        final allDone = list.every((t) => t['completed'] == true);
+        dotColor = hasOverdue
+            ? '#EF4444'
+            : allDone
+                ? '#10B981'
+                : '#F59E0B';
+      }
+      cells.add({
+        'day': d,
+        'otherMonth': false,
+        'isToday': dateStr == todayStr,
+        'dotColor': dotColor,
+      });
+    }
+
+    final rem = (7 - (cells.length % 7)) % 7;
+    for (int i = 1; i <= rem; i++) {
+      cells.add({'day': i, 'otherMonth': true});
+    }
+
+    final weeks = <List<Map<String, dynamic>>>[];
+    for (int i = 0; i < cells.length; i += 7) {
+      weeks.add(cells.sublist(i, math.min(i + 7, cells.length)));
+    }
+
+    return {
+      'monthTitle': DateFormat('MMMM y').format(now),
+      'todayDayLabel': DateFormat('EEE d').format(now),
+      'weeks': weeks,
+    };
+  }
+
+  static Map<String, dynamic> buildWidgetPayload(
+    List<Map<String, dynamic>> allTasks, {
+    String? examDate,
+    String examDisplayMode = 'days',
+    int currentStreak = 0,
+    String? lastStudyActivityAt,
+    int? treeHealth,
+  }) {
+    final todayStr = getTodayStr();
+    final dateLabel = DateFormat('EEE, MMM d').format(DateTime.now());
+
+    final pending = allTasks.where((t) => t['completed'] != true).toList();
+    final dueTodayOrOverdue = pending
+        .where((t) =>
+            t['deadline'] is String &&
+            (t['deadline'] as String).isNotEmpty &&
+            (t['deadline'] as String).compareTo(todayStr) <= 0)
+        .toList();
+    final sourceList = dueTodayOrOverdue.isNotEmpty ? dueTodayOrOverdue : pending;
+
+    final mappedTasks = sourceList.take(4).map((t) {
+      final deadline = t['deadline']?.toString() ?? '';
+      final reminderAt = t['reminderAt']?.toString();
+      final deadlineTime = t['deadlineTime']?.toString();
+      final className = t['className']?.toString() ?? '';
+
+      String meta = '';
+      if (reminderAt != null && reminderAt.isNotEmpty) {
+        meta = formatReminderDisplay(reminderAt);
+      } else if (deadlineTime != null && deadlineTime.isNotEmpty) {
+        meta = formatTimeDisplay(deadlineTime);
+      } else if (className.isNotEmpty) {
+        meta = className;
+      } else if (deadline == todayStr) {
+        meta = 'Today';
+      }
+
+      return {
+        'id': t['id']?.toString() ?? '',
+        'title': t['title']?.toString() ?? 'Untitled Task',
+        'completed': t['completed'] == true,
+        'isOverdue': deadline.isNotEmpty && deadline.compareTo(todayStr) < 0,
+        'meta': meta,
+      };
+    }).toList();
+
+    final countdown = formatExamCountdown(examDate, examDisplayMode);
+    final tree = computeTreeState(
+      allTasks: allTasks,
+      currentStreak: currentStreak,
+      lastStudyActivityAt: lastStudyActivityAt,
+      storedHealth: treeHealth,
+    );
+    final calendar = buildCalendarWeeks(allTasks);
+
+    return {
+      'tasks': mappedTasks,
+      'dateLabel': dateLabel,
+      'totalCount': allTasks.length,
+      'pendingCount': pending.length,
+      'countdown': {
+        'primaryText': countdown.primaryText,
+        'secondaryText': countdown.secondaryText,
+        'treeStage': tree.stage,
+        'treeHealth': tree.health,
+        'treeShortLabel': tree.shortLabel,
+        'treeColor': colorToHex(tree.color),
+      },
+      'calendar': calendar,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+    };
+  }
+
+  static Future<void> syncAllWidgets(
+    List<Map<String, dynamic>> allTasks, {
+    String? examDate,
+    String examDisplayMode = 'days',
+    int currentStreak = 0,
+    String? lastStudyActivityAt,
+    int? treeHealth,
+  }) async {
+    final payload = buildWidgetPayload(
+      allTasks,
+      examDate: examDate,
+      examDisplayMode: examDisplayMode,
+      currentStreak: currentStreak,
+      lastStudyActivityAt: lastStudyActivityAt,
+      treeHealth: treeHealth,
+    );
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(widgetTasksSnapshotKey, jsonEncode(payload));
+    } catch (_) {}
+
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+
+    try {
+      await HomeWidget.saveWidgetData<String>(
+        'widget_payload',
+        jsonEncode(payload),
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'widget_tasks_json',
+        jsonEncode({
+          'tasks': payload['tasks'],
+          'dateLabel': payload['dateLabel'],
+          'totalCount': payload['totalCount'],
+          'pendingCount': payload['pendingCount'],
+        }),
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'widget_countdown_json',
+        jsonEncode(payload['countdown']),
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'widget_calendar_json',
+        jsonEncode(payload['calendar']),
+      );
+
+      await Future.wait([
+        HomeWidget.updateWidget(androidName: 'TasksWidgetProvider'),
+        HomeWidget.updateWidget(androidName: 'ALCountdownWidgetProvider'),
+        HomeWidget.updateWidget(androidName: 'CalendarWidgetProvider'),
+      ]);
+    } catch (e) {
+      debugPrint('Widget sync error: $e');
+    }
+  }
+
+  static Future<Map<String, dynamic>?> handleWidgetToggleTask(String taskId) async {
+    if (taskId.isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+
+    List<Map<String, dynamic>> allTasks = [];
+    try {
+      final raw = prefs.getString(tasksCacheKey);
+      if (raw != null && raw.isNotEmpty) {
+        allTasks = (jsonDecode(raw) as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      }
+    } catch (_) {}
+
+    Map<String, dynamic> statsNow = {};
+    try {
+      final raw = prefs.getString(statsCacheKey);
+      if (raw != null && raw.isNotEmpty) {
+        statsNow = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      }
+    } catch (_) {}
+
+    Map<String, dynamic> examCfg = {};
+    try {
+      final raw = prefs.getString(examConfigKey);
+      if (raw != null && raw.isNotEmpty) {
+        examCfg = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      }
+    } catch (_) {}
+
+    Map<String, dynamic> treeState = {};
+    try {
+      final raw = prefs.getString(treeStateKey);
+      if (raw != null && raw.isNotEmpty) {
+        treeState = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      }
+    } catch (_) {}
+
+    final targetIdx = allTasks.indexWhere((t) => t['id']?.toString() == taskId);
+    if (targetIdx == -1 || allTasks[targetIdx]['completed'] == true) {
+      return null;
+    }
+
+    final target = allTasks[targetIdx];
+    final today = getTodayStr();
+    final yesterdayStr = getDateStrFromDate(
+      DateTime.now().subtract(const Duration(days: 1)),
+    );
+
+    int newStreak = (statsNow['currentStreak'] as num?)?.toInt() ?? 0;
+    bool isFirstToday = false;
+    if (statsNow['lastCompletedDate'] == today) {
+      isFirstToday = false;
+    } else if (statsNow['lastCompletedDate'] == yesterdayStr) {
+      newStreak += 1;
+      isFirstToday = true;
+    } else {
+      newStreak = 1;
+      isFirstToday = true;
+    }
+
+    final basePoints = calculatePoints(target['deadline']?.toString()).points;
+    final streakBonus = isFirstToday ? getDailyStreakBonus(newStreak) : 0;
+    final totalAddedPoints = basePoints + streakBonus;
+    final newBest =
+        math.max((statsNow['bestStreak'] as num?)?.toInt() ?? 0, newStreak);
+    final currentUnlocked = ((statsNow['unlockedAchievements'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList();
+
+    final statsCheck = AchievementStatsCheck(
+      completedTasks: ((statsNow['completedTasks'] as num?)?.toInt() ?? 0) + 1,
+      points: ((statsNow['totalPoints'] as num?)?.toInt() ?? 0) + totalAddedPoints,
+      bestStreak: newBest,
+    );
+    for (final a in achievements) {
+      if (!currentUnlocked.contains(a.id) && a.check(statsCheck)) {
+        currentUnlocked.add(a.id);
+      }
+    }
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final prevHealth = (treeState['treeHealth'] as num?)?.toInt() ??
+        (statsNow['treeHealth'] as num?)?.toInt() ??
+        50;
+    final nextHealth = math.min(100, prevHealth + 25);
+
+    final taskPatch = {
+      'completed': true,
+      'earnedPoints': totalAddedPoints,
+      'completedAt': nowIso,
+    };
+
+    allTasks[targetIdx] = {
+      ...target,
+      ...taskPatch,
+      '_pendingSync': true,
+    };
+
+    final updatedStats = {
+      ...statsNow,
+      'totalPoints': ((statsNow['totalPoints'] as num?)?.toInt() ?? 0) + totalAddedPoints,
+      'completedTasks': ((statsNow['completedTasks'] as num?)?.toInt() ?? 0) + 1,
+      'currentStreak': newStreak,
+      'bestStreak': newBest,
+      'lastCompletedDate': today,
+      'unlockedAchievements': currentUnlocked,
+      'lastStudyActivityAt': nowIso,
+      'treeHealth': nextHealth,
+      'updatedAt': nowIso,
+    };
+
+    final updatedTree = {
+      'treeHealth': nextHealth,
+      'lastStudyActivityAt': nowIso,
+    };
+
+    await prefs.setString(tasksCacheKey, jsonEncode(allTasks));
+    await prefs.setString(statsCacheKey, jsonEncode(updatedStats));
+    await prefs.setString(treeStateKey, jsonEncode(updatedTree));
+    await NotificationService.cancelTaskReminders(taskId);
+
+    List<dynamic> queue = [];
+    try {
+      final rawQ = prefs.getString(offlineQueueKey);
+      if (rawQ != null && rawQ.isNotEmpty) {
+        queue = jsonDecode(rawQ) as List;
+      }
+    } catch (_) {}
+
+    queue.add({
+      'type': 'TOGGLE_TASK',
+      'taskId': taskId,
+      'taskPatch': taskPatch,
+      'statsDelta': {
+        'pointsDelta': totalAddedPoints,
+        'completedDelta': 1,
+        'currentStreak': newStreak,
+        'bestStreak': newBest,
+        'lastCompletedDate': today,
+        'unlockedAchievements': currentUnlocked,
+        'lastStudyActivityAt': nowIso,
+        'treeHealth': nextHealth,
+      },
+      'queuedAt': nowIso,
+    });
+    await prefs.setString(offlineQueueKey, jsonEncode(queue));
+
+    await syncAllWidgets(
+      allTasks,
+      examDate: examCfg['examDate']?.toString(),
+      examDisplayMode: examCfg['examDisplayMode']?.toString() ?? 'days',
+      currentStreak: newStreak,
+      lastStudyActivityAt: nowIso,
+      treeHealth: nextHealth,
+    );
+
+    return updatedStats;
+  }
+}
