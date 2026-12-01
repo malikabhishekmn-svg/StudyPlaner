@@ -539,7 +539,32 @@ class _ZScoreCalculatorCardState extends State<ZScoreCalculatorCard> {
                     ),
                   );
                 }),
-                const SizedBox(height: 6),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () =>
+                        context.read<AppProvider>().openUniSelectorWithZScore(
+                              zScoreStreamId: _streamId,
+                              zScore: result.overallZ,
+                            ),
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(44),
+                      backgroundColor: colors.blue,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                      ),
+                    ),
+                    icon: const Icon(LucideIcons.graduationCap, size: 15),
+                    label: const Text(
+                      'Check Eligible Degrees in UniSelector',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(

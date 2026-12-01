@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyplan/utils/helpers.dart';
 import 'package:studyplan/utils/study_tree.dart';
+import 'package:studyplan/utils/uni_selector_data.dart';
 import 'package:studyplan/utils/z_score_calculator.dart';
 
 void main() {
@@ -38,5 +39,16 @@ void main() {
     );
     expect(blooming.stage, 5);
     expect(blooming.health, 100);
+  });
+
+  test('uniDegreePrograms covers all 6 streams and computes district cutoffs', () {
+    for (final stream in uniStreams) {
+      final matches = uniDegreePrograms.where((p) => p.streamId == stream.id);
+      expect(matches, isNotEmpty);
+    }
+    final colombo = sriLankaDistricts.firstWhere((d) => d.id == 'colombo');
+    final monaragala = sriLankaDistricts.firstWhere((d) => d.id == 'monaragala');
+    final prog = uniDegreePrograms.first;
+    expect(prog.cutoffForDistrict(monaragala) < prog.cutoffForDistrict(colombo), isTrue);
   });
 }

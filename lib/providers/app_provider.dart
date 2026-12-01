@@ -31,6 +31,8 @@ class StorageKeys {
   static const String notifiedUpdateVersion = 'studyPlannerNotifiedUpdateVersion';
   static const String examConfig = 'studyPlannerExamConfig';
   static const String treeState = 'studyPlannerTreeState';
+  static const String savedDegrees = 'studyPlannerSavedDegrees';
+  static const String uniConfig = 'studyPlannerUniConfig';
 }
 
 class ToastMessage {
@@ -141,6 +143,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   int treePulseKey = 0;
   AppUpdateInfo? updateInfo;
   String? dismissedUpdateVersion;
+  List<String> savedDegreeIds = [];
+  String uniStreamId = 'commerce';
+  String uniDistrictId = 'colombo';
+  double uniZScore = 1.5000;
 
   ToastMessage? toast;
   ConfirmOptions? confirmState;
@@ -297,6 +303,24 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         }
         if (parsed['lastStudyActivityAt'] != null) {
           lastStudyActivityAt = parsed['lastStudyActivityAt']?.toString();
+        }
+      }
+
+      final savedDegRaw = prefs.getString(StorageKeys.savedDegrees);
+      if (savedDegRaw != null && savedDegRaw.isNotEmpty) {
+        final parsed = jsonDecode(savedDegRaw);
+        if (parsed is List) {
+          savedDegreeIds = parsed.map((e) => e.toString()).toList();
+        }
+      }
+
+      final uniRaw = prefs.getString(StorageKeys.uniConfig);
+      if (uniRaw != null && uniRaw.isNotEmpty) {
+        final parsed = Map<String, dynamic>.from(jsonDecode(uniRaw) as Map);
+        if (parsed['streamId'] != null) uniStreamId = parsed['streamId'].toString();
+        if (parsed['districtId'] != null) uniDistrictId = parsed['districtId'].toString();
+        if (parsed['zScore'] != null) {
+          uniZScore = (parsed['zScore'] as num).toDouble();
         }
       }
 
@@ -538,6 +562,12 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
               }
               if (data['lastStudyActivityAt'] != null) {
                 lastStudyActivityAt = data['lastStudyActivityAt']?.toString();
+              }
+              if (data['savedDegreeIds'] is List) {
+                savedDegreeIds = (data['savedDegreeIds'] as List)
+                    .map((e) => e.toString())
+                    .toList();
+                _saveJsonPref(StorageKeys.savedDegrees, savedDegreeIds);
               }
               _saveJsonPref(StorageKeys.statsCache, data);
               if (data.containsKey('examDate') || data['examDisplayMode'] != null) {
@@ -822,6 +852,87 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (tab == 'news') {
       markNewsSeen();
     }
+    notifyListeners();
+  }
+
+  Future<void> toggleSavedDegree(String degreeId) async {
+    final next = List<String>.from(savedDegreeIds);
+    final added = !next.contains(degreeId);
+    if (added) {
+      next.add(degreeId);
+    } else {
+      next.remove(degreeId);
+    }
+    savedDegreeIds = next;
+    notifyListeners();
+    await _saveJsonPref(StorageKeys.savedDegrees, next);
+
+    final current = _auth.currentUser;
+    if (current != null && !isOffline) {
+      await _db
+          .collection('userStats')
+          .doc(current.uid)
+          .set(
+            {
+              'savedDegreeIds': next,
+              'updatedAt': DateTime.now().toUtc().toIso8601String(),
+            },
+            SetOptions(merge: true),
+          )
+          .catchError((_) {});
+    }
+
+    showToast(
+      added
+          ? 'Target degree bookmarked!'
+          : 'Removed from saved target degrees.',
+      type: added ? 'success' : 'info',
+    );
+  }
+
+  Future<void> updateUniSelectorFilters({
+    String? streamId,
+    String? districtId,
+    double? zScore,
+  }) async {
+    if (streamId != null) uniStreamId = streamId;
+    if (districtId != null) uniDistrictId = districtId;
+    if (zScore != null) uniZScore = zScore;
+    notifyListeners();
+    await _saveJsonPref(StorageKeys.uniConfig, {
+      'streamId': uniStreamId,
+      'districtId': uniDistrictId,
+      'zScore': uniZScore,
+    });
+  }
+
+  Future<void> openUniSelectorWithZScore({
+    required String zScoreStreamId,
+    required double zScore,
+  }) async {
+    String mappedStream = uniStreamId;
+    switch (zScoreStreamId) {
+      case 'physical_science':
+        mappedStream = 'physical_science';
+        break;
+      case 'bio_science':
+        mappedStream = 'bio_science';
+        break;
+      case 'commerce':
+        mappedStream = 'commerce';
+        break;
+      case 'arts':
+        mappedStream = 'arts';
+        break;
+      case 'technology':
+        if (uniStreamId != 'engineering_tech' && uniStreamId != 'biosystems_tech') {
+          mappedStream = 'engineering_tech';
+        }
+        break;
+    }
+    await updateUniSelectorFilters(streamId: mappedStream, zScore: zScore);
+    showProfile = false;
+    activeTab = 'uniselector';
     notifyListeners();
   }
 

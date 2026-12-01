@@ -15,6 +15,7 @@ import 'screens/profile_screen.dart';
 import 'screens/stats_screen.dart';
 import 'screens/tasks_screen.dart';
 import 'screens/thank_you_screen.dart';
+import 'screens/uni_selector_screen.dart';
 import 'widgets/avatar_view.dart';
 import 'widgets/confirm_modal.dart';
 import 'widgets/toast_banner.dart';
@@ -132,6 +133,7 @@ class _MainShell extends StatelessWidget {
       (id: 'dashboard', label: 'Tasks', icon: LucideIcons.checkSquare),
       (id: 'calendar', label: 'Calendar', icon: LucideIcons.calendar),
       (id: 'stats', label: 'Stats', icon: LucideIcons.barChart2),
+      (id: 'uniselector', label: 'UniFinder', icon: LucideIcons.graduationCap),
       (id: 'achievements', label: 'Badges', icon: LucideIcons.award),
       (id: 'leaderboard', label: 'Rank', icon: LucideIcons.trophy),
       (id: 'news', label: 'News', icon: LucideIcons.megaphone),
@@ -148,6 +150,9 @@ class _MainShell extends StatelessWidget {
           break;
         case 'stats':
           tabScreen = const StatsScreen();
+          break;
+        case 'uniselector':
+          tabScreen = const UniSelectorScreen();
           break;
         case 'achievements':
           tabScreen = const AchievementsScreen();
