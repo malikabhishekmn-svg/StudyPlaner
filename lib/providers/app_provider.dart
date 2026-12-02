@@ -33,6 +33,7 @@ class StorageKeys {
   static const String treeState = 'studyPlannerTreeState';
   static const String savedDegrees = 'studyPlannerSavedDegrees';
   static const String uniConfig = 'studyPlannerUniConfig';
+  static const String widgetAppearance = 'studyPlannerWidgetAppearance';
 }
 
 class ToastMessage {
@@ -148,6 +149,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   String uniDistrictId = 'colombo';
   double uniZScore = 1.5000;
 
+  String widgetTheme = 'amoled';
+  int widgetOpacity = 96;
+  String widgetAccent = 'blue';
+  String widgetStyle = 'modern';
+
   ToastMessage? toast;
   ConfirmOptions? confirmState;
 
@@ -261,6 +267,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       currentStreak: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
       lastStudyActivityAt: lastStudyActivityAt,
       treeHealth: treeHealth,
+      widgetTheme: widgetTheme,
+      widgetOpacity: widgetOpacity,
+      widgetAccent: widgetAccent,
+      widgetStyle: widgetStyle,
     );
   }
 
@@ -322,6 +332,17 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (parsed['zScore'] != null) {
           uniZScore = (parsed['zScore'] as num).toDouble();
         }
+      }
+
+      final widgetAppRaw = prefs.getString(StorageKeys.widgetAppearance);
+      if (widgetAppRaw != null && widgetAppRaw.isNotEmpty) {
+        final parsed = Map<String, dynamic>.from(jsonDecode(widgetAppRaw) as Map);
+        if (parsed['theme'] != null) widgetTheme = parsed['theme'].toString();
+        if (parsed['opacity'] != null) {
+          widgetOpacity = (parsed['opacity'] as num).toInt().clamp(35, 100);
+        }
+        if (parsed['accent'] != null) widgetAccent = parsed['accent'].toString();
+        if (parsed['style'] != null) widgetStyle = parsed['style'].toString();
       }
 
       final q = await _readQueue();
@@ -1027,6 +1048,60 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     showToast('A/L Exam countdown updated!', type: 'success');
+  }
+
+  Future<void> updateWidgetAppearance({
+    String? theme,
+    int? opacity,
+    String? accent,
+    String? style,
+    bool showSuccessToast = true,
+  }) async {
+    if (theme != null) widgetTheme = theme;
+    if (opacity != null) widgetOpacity = opacity.clamp(35, 100);
+    if (accent != null) widgetAccent = accent;
+    if (style != null) widgetStyle = style;
+    notifyListeners();
+
+    await _saveJsonPref(StorageKeys.widgetAppearance, {
+      'theme': widgetTheme,
+      'opacity': widgetOpacity,
+      'accent': widgetAccent,
+      'style': widgetStyle,
+    });
+
+    await WidgetService.syncAllWidgets(
+      allTasks,
+      examDate: examDate,
+      examDisplayMode: examDisplayMode,
+      currentStreak: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
+      lastStudyActivityAt: lastStudyActivityAt,
+      treeHealth: treeHealth,
+      widgetTheme: widgetTheme,
+      widgetOpacity: widgetOpacity,
+      widgetAccent: widgetAccent,
+      widgetStyle: widgetStyle,
+    );
+
+    if (showSuccessToast) {
+      showToast('Widget settings saved & refreshed!', type: 'success');
+    }
+  }
+
+  Future<void> refreshAllWidgetsNow() async {
+    await WidgetService.syncAllWidgets(
+      allTasks,
+      examDate: examDate,
+      examDisplayMode: examDisplayMode,
+      currentStreak: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
+      lastStudyActivityAt: lastStudyActivityAt,
+      treeHealth: treeHealth,
+      widgetTheme: widgetTheme,
+      widgetOpacity: widgetOpacity,
+      widgetAccent: widgetAccent,
+      widgetStyle: widgetStyle,
+    );
+    showToast('All home screen widgets refreshed!', type: 'success');
   }
 
   Future<void> selectNotificationTone(String toneId) async {

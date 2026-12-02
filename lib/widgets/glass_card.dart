@@ -25,15 +25,15 @@ class GlassCard extends StatelessWidget {
     Color border;
     switch (variant) {
       case 'gold':
-        bg = colors.isDark ? const Color(0xFF1F2433) : const Color(0xFFFFFBEB);
+        bg = colors.isDark ? const Color(0xFF16130D) : const Color(0xFFFFFBEB);
         border = colors.goldBorder;
         break;
       case 'danger':
-        bg = colors.isDark ? const Color(0xFF271A21) : const Color(0xFFFFF5F5);
+        bg = colors.isDark ? const Color(0xFF180F12) : const Color(0xFFFFF5F5);
         border = colors.redBorder;
         break;
       case 'streak':
-        bg = colors.isDark ? const Color(0xFF261E1D) : const Color(0xFFFFF7ED);
+        bg = colors.isDark ? const Color(0xFF18120E) : const Color(0xFFFFF7ED);
         border = colors.orangeBorder;
         break;
       default:

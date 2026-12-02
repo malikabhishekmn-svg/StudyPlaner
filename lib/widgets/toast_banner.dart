@@ -59,18 +59,18 @@ class _ToastBannerState extends State<ToastBanner>
         case 'task-added':
           return _ToastPalette(
             title: 'Task Added',
-            bg: const Color(0xFF1E293B),
+            bg: const Color(0xFF18181B),
             border: const Color.fromRGBO(59, 130, 246, 0.5),
             accent: const Color(0xFF3B82F6),
             badgeBg: const Color.fromRGBO(59, 130, 246, 0.18),
-            text: const Color(0xFFF8FAFC),
-            subText: const Color(0xFFCBD5E1),
+            text: const Color(0xFFFAFAFA),
+            subText: const Color(0xFFD4D4D8),
             icon: MdiIcons.playlistCheck,
           );
         case 'task-completed':
           return _ToastPalette(
             title: 'Task Completed',
-            bg: const Color(0xFF1E293B),
+            bg: const Color(0xFF18181B),
             border: const Color.fromRGBO(251, 191, 36, 0.5),
             accent: const Color(0xFFFBBF24),
             badgeBg: const Color.fromRGBO(251, 191, 36, 0.18),
@@ -81,7 +81,7 @@ class _ToastBannerState extends State<ToastBanner>
         case 'task-deleted':
           return _ToastPalette(
             title: 'Task Deleted',
-            bg: const Color(0xFF1E293B),
+            bg: const Color(0xFF18181B),
             border: const Color.fromRGBO(248, 113, 113, 0.5),
             accent: const Color(0xFFF87171),
             badgeBg: const Color.fromRGBO(248, 113, 113, 0.18),
@@ -92,7 +92,7 @@ class _ToastBannerState extends State<ToastBanner>
         case 'points':
           return _ToastPalette(
             title: 'Points Earned',
-            bg: const Color(0xFF1E293B),
+            bg: const Color(0xFF18181B),
             border: const Color.fromRGBO(251, 191, 36, 0.5),
             accent: const Color(0xFFFBBF24),
             badgeBg: const Color.fromRGBO(251, 191, 36, 0.18),
@@ -103,7 +103,7 @@ class _ToastBannerState extends State<ToastBanner>
         case 'achievement':
           return _ToastPalette(
             title: 'Achievement Unlocked',
-            bg: const Color(0xFF1E293B),
+            bg: const Color(0xFF18181B),
             border: const Color.fromRGBO(251, 191, 36, 0.55),
             accent: const Color(0xFFFBBF24),
             badgeBg: const Color.fromRGBO(251, 191, 36, 0.2),
@@ -114,18 +114,18 @@ class _ToastBannerState extends State<ToastBanner>
         case 'success':
           return _ToastPalette(
             title: 'Success',
-            bg: const Color(0xFF1E293B),
+            bg: const Color(0xFF18181B),
             border: const Color.fromRGBO(52, 211, 153, 0.45),
             accent: const Color(0xFF34D399),
             badgeBg: const Color.fromRGBO(52, 211, 153, 0.16),
-            text: const Color(0xFFF8FAFC),
-            subText: const Color(0xFFCBD5E1),
+            text: const Color(0xFFFAFAFA),
+            subText: const Color(0xFFD4D4D8),
             icon: MdiIcons.checkCircle,
           );
         case 'error':
           return _ToastPalette(
             title: 'Action Failed',
-            bg: const Color(0xFF2A161B),
+            bg: const Color(0xFF1F1215),
             border: const Color.fromRGBO(248, 113, 113, 0.5),
             accent: const Color(0xFFF87171),
             badgeBg: const Color.fromRGBO(248, 113, 113, 0.18),
@@ -136,12 +136,12 @@ class _ToastBannerState extends State<ToastBanner>
         default:
           return _ToastPalette(
             title: 'Notice',
-            bg: const Color(0xFF1E293B),
-            border: const Color.fromRGBO(148, 163, 184, 0.4),
+            bg: const Color(0xFF18181B),
+            border: const Color.fromRGBO(161, 161, 170, 0.4),
             accent: const Color(0xFF60A5FA),
             badgeBg: const Color.fromRGBO(59, 130, 246, 0.16),
-            text: const Color(0xFFF8FAFC),
-            subText: const Color(0xFFCBD5E1),
+            text: const Color(0xFFFAFAFA),
+            subText: const Color(0xFFD4D4D8),
             icon: MdiIcons.information,
           );
       }

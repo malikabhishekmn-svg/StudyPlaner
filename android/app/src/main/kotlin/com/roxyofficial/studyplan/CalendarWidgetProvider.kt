@@ -8,7 +8,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
@@ -33,19 +32,32 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
             buildFallbackCalendar()
         }
 
+        val appearance = WidgetAppearanceHelper.load(widgetData)
         val monthTitle = json.optString("monthTitle", "Calendar")
         val todayDayLabel = json.optString("todayDayLabel", "Today")
         val weeksArr = json.optJSONArray("weeks") ?: JSONArray()
 
-        val gridBitmap = drawCalendarBitmap(weeksArr)
+        val gridBitmap = drawCalendarBitmap(context, weeksArr, appearance)
+        val weekdayIds = intArrayOf(
+            R.id.cal_w_0, R.id.cal_w_1, R.id.cal_w_2,
+            R.id.cal_w_3, R.id.cal_w_4, R.id.cal_w_5, R.id.cal_w_6
+        )
 
         appWidgetIds.forEach { widgetId ->
             val views = RemoteViews(context.packageName, R.layout.widget_calendar)
             val launchIntent = HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java)
             views.setOnClickPendingIntent(R.id.widget_calendar_root, launchIntent)
 
+            views.setImageViewResource(R.id.widget_bg_image, appearance.bgDrawableRes)
+            views.setInt(R.id.widget_bg_image, "setImageAlpha", appearance.bgAlpha255)
+            views.setInt(R.id.calendar_grid_card, "setBackgroundResource", appearance.cardDrawableRes)
+
             views.setTextViewText(R.id.calendar_month_title, monthTitle)
+            views.setTextColor(R.id.calendar_month_title, appearance.textPrimary)
             views.setTextViewText(R.id.calendar_today_pill, todayDayLabel)
+            for (wid in weekdayIds) {
+                views.setTextColor(wid, appearance.textMuted)
+            }
             views.setImageViewBitmap(R.id.calendar_grid_image, gridBitmap)
 
             appWidgetManager.updateAppWidget(widgetId, views)
@@ -62,7 +74,7 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
         val dayFmt = SimpleDateFormat("EEE d", Locale.US)
 
         val firstCal = Calendar.getInstance().apply { set(year, month, 1) }
-        val firstDayOfWeek = firstCal.get(Calendar.DAY_OF_WEEK) - 1 // 0=Sun..6=Sat
+        val firstDayOfWeek = firstCal.get(Calendar.DAY_OF_WEEK) - 1
         val daysInMonth = firstCal.getActualMaximum(Calendar.DAY_OF_MONTH)
         val prevCal = Calendar.getInstance().apply { set(year, month - 1, 1) }
         val daysInPrev = prevCal.getActualMaximum(Calendar.DAY_OF_MONTH)
@@ -105,7 +117,11 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
         }
     }
 
-    private fun drawCalendarBitmap(weeksArr: JSONArray): Bitmap {
+    private fun drawCalendarBitmap(
+        context: Context,
+        weeksArr: JSONArray,
+        appearance: WidgetAppearanceConfig
+    ): Bitmap {
         val width = 630
         val numWeeks = maxOf(1, weeksArr.length())
         val height = 420
@@ -115,12 +131,18 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
         val colW = width / 7f
         val rowH = height / numWeeks.toFloat()
 
+        val boldTypeface = WidgetAppearanceHelper.loadOutfitTypeface(context, "Bold")
+        val regularTypeface = WidgetAppearanceHelper.loadOutfitTypeface(context, "Regular")
+
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             textSize = 24f
         }
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        val otherMonthColor = Color.parseColor(if (appearance.isLight) "#A1A1AA" else "#52525B")
+        val dayColor = Color.parseColor(if (appearance.isLight) "#18181B" else "#F4F4F5")
 
         for (w in 0 until weeksArr.length()) {
             val week = weeksArr.optJSONArray(w) ?: continue
@@ -135,13 +157,13 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
                 val cy = w * rowH + rowH / 2f
 
                 if (otherMonth) {
-                    textPaint.color = Color.parseColor("#475569")
-                    textPaint.typeface = Typeface.DEFAULT
+                    textPaint.color = otherMonthColor
+                    textPaint.typeface = regularTypeface
                     textPaint.textSize = 21f
                     canvas.drawText(if (day > 0) day.toString() else "", cx, cy + 7f, textPaint)
                 } else {
                     if (isToday) {
-                        bgPaint.color = Color.parseColor("#3B82F6")
+                        bgPaint.color = appearance.accentColor
                         val rect = RectF(
                             c * colW + 4f,
                             w * rowH + 4f,
@@ -151,8 +173,8 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
                         canvas.drawRoundRect(rect, 16f, 16f, bgPaint)
                     }
 
-                    textPaint.color = Color.parseColor(if (isToday) "#FFFFFF" else "#E2E8F0")
-                    textPaint.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    textPaint.color = if (isToday) Color.WHITE else dayColor
+                    textPaint.typeface = if (isToday) boldTypeface else regularTypeface
                     textPaint.textSize = 24f
                     val textY = if (dotColorStr.isNotEmpty()) cy + 3f else cy + 8f
                     canvas.drawText(day.toString(), cx, textY, textPaint)

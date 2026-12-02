@@ -7,7 +7,6 @@ import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../utils/helpers.dart';
 import '../widgets/add_task_wizard_modal.dart';
-import '../widgets/exam_countdown_card.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/task_card.dart';
 import '../widgets/task_modals.dart';
@@ -22,14 +21,7 @@ class TasksScreen extends StatefulWidget {
 }
 
 class _TasksScreenState extends State<TasksScreen> {
-  final _searchCtrl = TextEditingController();
   String _sortBy = 'deadline';
-
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    super.dispose();
-  }
 
   void _showSortModal(BuildContext context, AppProvider app) {
     final colors = app.colors;
@@ -138,16 +130,7 @@ class _TasksScreenState extends State<TasksScreen> {
       });
     }
 
-    final search = _searchCtrl.text;
-    var filtered = List<Map<String, dynamic>>.from(app.allTasks);
-    if (search.trim().isNotEmpty) {
-      final s = search.toLowerCase().trim();
-      filtered = filtered.where((t) {
-        return (t['title']?.toString() ?? '').toLowerCase().contains(s) ||
-            (t['className']?.toString() ?? '').toLowerCase().contains(s) ||
-            (t['notes']?.toString() ?? '').toLowerCase().contains(s);
-      }).toList();
-    }
+    final filtered = List<Map<String, dynamic>>.from(app.allTasks);
 
     final pendingList =
         filtered.where((t) => t['completed'] != true).toList();
@@ -217,228 +200,109 @@ class _TasksScreenState extends State<TasksScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // PROMINENT PRIMARY ADD TASK CTA
-        InkWell(
-          onTap: () => AddTaskWizardModal.show(context),
-          borderRadius: BorderRadius.circular(AppRadius.lg),
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-            decoration: BoxDecoration(
-              color: colors.blue,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-              boxShadow: [
-                BoxShadow(
-                  color: colors.blue.withOpacity(0.25),
-                  offset: const Offset(0, 6),
-                  blurRadius: 12,
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: const Color.fromRGBO(255, 255, 255, 0.2),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  alignment: Alignment.center,
-                  child: const Icon(LucideIcons.plus, size: 16, color: Colors.white),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Add Task',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
+        // COMPACT QUICK CONTROLS BAR
+        GlassCard(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () => _showSortModal(context, app),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 42),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: colors.bgInput,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      border: Border.all(color: colors.border),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(resolveMdiIcon(currentSort.icon),
+                            size: 15, color: colors.blue),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            currentSort.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.textSecondary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
-                      ),
-                      SizedBox(height: 1),
+                        Icon(LucideIcons.chevronDown,
+                            size: 13, color: colors.textMuted),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: () => ManageClassesModal.show(context),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 42),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: colors.bgInput,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.graduationCap,
+                          size: 13, color: colors.blue),
+                      const SizedBox(width: 6),
                       Text(
-                        'Create study goal, set reminder & sub-tasks',
+                        'Classes',
                         style: TextStyle(
-                          color: Color.fromRGBO(255, 255, 255, 0.82),
+                          color: colors.textSecondary,
                           fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const Icon(
-                  LucideIcons.chevronRight,
-                  size: 16,
-                  color: Color.fromRGBO(255, 255, 255, 0.85),
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        // A/L EXAM COUNTDOWN & STUDY TREE
-        const ExamCountdownCard(),
-
-        // SEARCH & SORT CARD
-        GlassCard(
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _searchCtrl,
-                onChanged: (_) => setState(() {}),
-                style: TextStyle(color: colors.textPrimary, fontSize: 14),
-                decoration: InputDecoration(
-                  prefixIcon:
-                      Icon(LucideIcons.search, size: 15, color: colors.textMuted),
-                  suffixIcon: search.trim().isNotEmpty
-                      ? IconButton(
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            setState(() {});
-                          },
-                          icon: Icon(LucideIcons.x,
-                              size: 15, color: colors.textMuted),
-                        )
-                      : null,
-                  hintText: 'Search tasks by title or class...',
-                  hintStyle: TextStyle(color: colors.textDim),
-                  filled: true,
-                  fillColor: colors.bgInput,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 11),
-                  enabledBorder: OutlineInputBorder(
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: app.clearCompletedTasks,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 42),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: colors.bgInput,
                     borderRadius: BorderRadius.circular(AppRadius.md),
-                    borderSide: BorderSide(color: colors.border),
+                    border: Border.all(color: colors.border),
                   ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    borderSide: BorderSide(color: colors.blue),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.checkCheck,
+                          size: 13, color: colors.textSecondary),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Clear Done',
+                        style: TextStyle(
+                          color: colors.textSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _showSortModal(context, app),
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 44),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: colors.bgInput,
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          border: Border.all(color: colors.border),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(resolveMdiIcon(currentSort.icon),
-                                size: 15, color: colors.blue),
-                            const SizedBox(width: 7),
-                            Expanded(
-                              child: Text(
-                                currentSort.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: colors.textSecondary,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            Icon(LucideIcons.chevronDown,
-                                size: 13, color: colors.textMuted),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  InkWell(
-                    onTap: () => ManageClassesModal.show(context),
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: colors.bgInput,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(color: colors.border),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(LucideIcons.graduationCap,
-                              size: 13, color: colors.blue),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Classes',
-                            style: TextStyle(
-                              color: colors.textSecondary,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  InkWell(
-                    onTap: app.clearCompletedTasks,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: colors.bgInput,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(color: colors.border),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(LucideIcons.checkCheck,
-                              size: 13, color: colors.textSecondary),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Clear Done',
-                            style: TextStyle(
-                              color: colors.textSecondary,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (search.trim().isNotEmpty) ...[
-                const SizedBox(height: 9),
-                Row(
-                  children: [
-                    Icon(MdiIcons.informationOutline,
-                        size: 13, color: colors.textMuted),
-                    const SizedBox(width: 6),
-                    Text(
-                      '${filtered.length} result${filtered.length != 1 ? 's' : ''} for "$search"',
-                      style: TextStyle(color: colors.textMuted, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ],
             ],
           ),
         ),
@@ -447,25 +311,19 @@ class _TasksScreenState extends State<TasksScreen> {
         if (filtered.isEmpty)
           GlassCard(
             margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+            padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 16),
             child: Column(
               children: [
                 Icon(
-                  search.trim().isNotEmpty
-                      ? MdiIcons.magnifyClose
-                      : MdiIcons.clipboardCheckOutline,
-                  size: 38,
+                  MdiIcons.clipboardCheckOutline,
+                  size: 40,
                   color: colors.textDim,
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  app.allTasks.isEmpty
-                      ? 'No tasks yet! Tap "+ Add Task" above to start.'
-                      : search.trim().isNotEmpty
-                          ? 'No tasks found for "$search"'
-                          : 'No tasks.',
+                  'No tasks yet! Tap + below to add your first study goal.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: colors.textMuted, fontSize: 15),
+                  style: TextStyle(color: colors.textMuted, fontSize: 14.5),
                 ),
               ],
             ),
@@ -473,7 +331,6 @@ class _TasksScreenState extends State<TasksScreen> {
         else ...[
           ...pendingList.map((task) => TaskCard(
                 task: task,
-                search: search,
                 onToggle: () => app.toggleTask(
                   task['id'].toString(),
                   task['completed'] == true,
@@ -555,7 +412,6 @@ class _TasksScreenState extends State<TasksScreen> {
                         children: [
                           ...visibleCompleted.map((task) => TaskCard(
                                 task: task,
-                                search: search,
                                 onToggle: () => app.toggleTask(
                                   task['id'].toString(),
                                   task['completed'] == true,
@@ -639,6 +495,7 @@ class _TasksScreenState extends State<TasksScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 74),
       ],
     );
   }

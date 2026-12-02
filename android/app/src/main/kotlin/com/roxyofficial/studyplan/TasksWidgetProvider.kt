@@ -32,15 +32,29 @@ class TasksWidgetProvider : HomeWidgetProvider() {
             JSONObject()
         }
 
+        val appearance = WidgetAppearanceHelper.load(widgetData)
+
         val dateLabel = json.optString("dateLabel", "Today")
         val totalCount = json.optInt("totalCount", 0)
         val pendingCount = json.optInt("pendingCount", 0)
         val tasksArr = json.optJSONArray("tasks") ?: JSONArray()
 
-        val rowIds = intArrayOf(R.id.task_row_0, R.id.task_row_1, R.id.task_row_2, R.id.task_row_3)
-        val checkIds = intArrayOf(R.id.task_check_0, R.id.task_check_1, R.id.task_check_2, R.id.task_check_3)
-        val titleIds = intArrayOf(R.id.task_title_0, R.id.task_title_1, R.id.task_title_2, R.id.task_title_3)
-        val metaIds = intArrayOf(R.id.task_meta_0, R.id.task_meta_1, R.id.task_meta_2, R.id.task_meta_3)
+        val rowIds = intArrayOf(
+            R.id.task_row_0, R.id.task_row_1, R.id.task_row_2, R.id.task_row_3,
+            R.id.task_row_4, R.id.task_row_5, R.id.task_row_6, R.id.task_row_7
+        )
+        val checkIds = intArrayOf(
+            R.id.task_check_0, R.id.task_check_1, R.id.task_check_2, R.id.task_check_3,
+            R.id.task_check_4, R.id.task_check_5, R.id.task_check_6, R.id.task_check_7
+        )
+        val titleIds = intArrayOf(
+            R.id.task_title_0, R.id.task_title_1, R.id.task_title_2, R.id.task_title_3,
+            R.id.task_title_4, R.id.task_title_5, R.id.task_title_6, R.id.task_title_7
+        )
+        val metaIds = intArrayOf(
+            R.id.task_meta_0, R.id.task_meta_1, R.id.task_meta_2, R.id.task_meta_3,
+            R.id.task_meta_4, R.id.task_meta_5, R.id.task_meta_6, R.id.task_meta_7
+        )
 
         appWidgetIds.forEach { widgetId ->
             val views = RemoteViews(context.packageName, R.layout.widget_tasks)
@@ -48,7 +62,14 @@ class TasksWidgetProvider : HomeWidgetProvider() {
             val launchIntent = HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java)
             views.setOnClickPendingIntent(R.id.widget_tasks_root, launchIntent)
 
+            views.setImageViewResource(R.id.widget_bg_image, appearance.bgDrawableRes)
+            views.setInt(R.id.widget_bg_image, "setImageAlpha", appearance.bgAlpha255)
+            views.setTextColor(R.id.tasks_header_title, appearance.textPrimary)
             views.setTextViewText(R.id.tasks_date_label, dateLabel)
+            views.setTextColor(R.id.tasks_date_label, appearance.textMuted)
+
+            views.setInt(R.id.tasks_total_badge, "setBackgroundResource", appearance.pillDrawableRes)
+            views.setTextColor(R.id.tasks_total_badge, appearance.textSecondary)
             views.setTextViewText(R.id.tasks_total_badge, "$totalCount Total")
             views.setTextViewText(
                 R.id.tasks_pending_badge,
@@ -60,7 +81,11 @@ class TasksWidgetProvider : HomeWidgetProvider() {
                 if (pendingCount > 0) R.drawable.widget_badge_blue else R.drawable.widget_badge_green
             )
 
-            val count = minOf(tasksArr.length(), 4)
+            views.setInt(R.id.tasks_empty_box, "setBackgroundResource", appearance.cardDrawableRes)
+            views.setTextColor(R.id.tasks_empty_title, appearance.textPrimary)
+            views.setTextColor(R.id.tasks_empty_subtitle, appearance.textMuted)
+
+            val count = minOf(tasksArr.length(), 8)
             if (count == 0) {
                 views.setViewVisibility(R.id.tasks_empty_box, View.VISIBLE)
                 views.setViewVisibility(R.id.tasks_list_container, View.GONE)
@@ -68,7 +93,7 @@ class TasksWidgetProvider : HomeWidgetProvider() {
                 views.setViewVisibility(R.id.tasks_empty_box, View.GONE)
                 views.setViewVisibility(R.id.tasks_list_container, View.VISIBLE)
 
-                for (i in 0 until 4) {
+                for (i in 0 until 8) {
                     if (i < count) {
                         val task = tasksArr.optJSONObject(i) ?: JSONObject()
                         val taskId = task.optString("id", "")
@@ -81,16 +106,21 @@ class TasksWidgetProvider : HomeWidgetProvider() {
                         views.setInt(
                             rowIds[i],
                             "setBackgroundResource",
-                            if (isOverdue) R.drawable.widget_card_overdue_bg else R.drawable.widget_card_bg
+                            if (isOverdue) appearance.overdueCardDrawableRes else appearance.cardDrawableRes
                         )
                         views.setTextViewText(titleIds[i], title)
+                        views.setTextColor(titleIds[i], appearance.textPrimary)
 
                         if (meta.isNotEmpty()) {
                             views.setViewVisibility(metaIds[i], View.VISIBLE)
                             views.setTextViewText(metaIds[i], meta)
                             views.setTextColor(
                                 metaIds[i],
-                                Color.parseColor(if (isOverdue) "#FCA5A5" else "#93C5FD")
+                                if (isOverdue) {
+                                    Color.parseColor(if (appearance.isLight) "#DC2626" else "#FCA5A5")
+                                } else {
+                                    appearance.accentSoftColor
+                                }
                             )
                             views.setInt(
                                 metaIds[i],
@@ -103,7 +133,7 @@ class TasksWidgetProvider : HomeWidgetProvider() {
 
                         views.setImageViewBitmap(
                             checkIds[i],
-                            drawCheckboxBitmap(completed, isOverdue)
+                            drawCheckboxBitmap(completed, isOverdue, appearance)
                         )
 
                         if (taskId.isNotEmpty()) {
@@ -123,7 +153,11 @@ class TasksWidgetProvider : HomeWidgetProvider() {
         }
     }
 
-    private fun drawCheckboxBitmap(completed: Boolean, isOverdue: Boolean): Bitmap {
+    private fun drawCheckboxBitmap(
+        completed: Boolean,
+        isOverdue: Boolean,
+        appearance: WidgetAppearanceConfig
+    ): Bitmap {
         val size = 60
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -152,13 +186,13 @@ class TasksWidgetProvider : HomeWidgetProvider() {
             canvas.drawPath(path, checkPaint)
         } else {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#0F172A")
+                color = Color.parseColor(if (appearance.isLight) "#FFFFFF" else "#0A0A0D")
                 style = Paint.Style.FILL
             }
             canvas.drawRoundRect(rect, radius, radius, bgPaint)
 
             val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor(if (isOverdue) "#EF4444" else "#3B82F6")
+                color = if (isOverdue) Color.parseColor("#EF4444") else appearance.accentColor
                 style = Paint.Style.STROKE
                 strokeWidth = 5.5f
             }

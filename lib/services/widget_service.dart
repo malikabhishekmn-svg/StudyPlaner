@@ -15,6 +15,7 @@ const String statsCacheKey = 'studyPlannerStats';
 const String offlineQueueKey = 'studyPlannerOfflineQueue';
 const String examConfigKey = 'studyPlannerExamConfig';
 const String treeStateKey = 'studyPlannerTreeState';
+const String widgetAppearanceKey = 'studyPlannerWidgetAppearance';
 
 @pragma('vm:entry-point')
 Future<void> widgetBackgroundCallback(Uri? uri) async {
@@ -123,7 +124,7 @@ class WidgetService {
         .toList();
     final sourceList = dueTodayOrOverdue.isNotEmpty ? dueTodayOrOverdue : pending;
 
-    final mappedTasks = sourceList.take(4).map((t) {
+    final mappedTasks = sourceList.take(8).map((t) {
       final deadline = t['deadline']?.toString() ?? '';
       final reminderAt = t['reminderAt']?.toString();
       final deadlineTime = t['deadlineTime']?.toString();
@@ -183,6 +184,10 @@ class WidgetService {
     int currentStreak = 0,
     String? lastStudyActivityAt,
     int? treeHealth,
+    String? widgetTheme,
+    int? widgetOpacity,
+    String? widgetAccent,
+    String? widgetStyle,
   }) async {
     final payload = buildWidgetPayload(
       allTasks,
@@ -193,9 +198,28 @@ class WidgetService {
       treeHealth: treeHealth,
     );
 
+    Map<String, dynamic> appearance = {
+      'theme': widgetTheme ?? 'amoled',
+      'opacity': widgetOpacity ?? 96,
+      'accent': widgetAccent ?? 'blue',
+      'style': widgetStyle ?? 'modern',
+    };
+
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(widgetTasksSnapshotKey, jsonEncode(payload));
+      if (widgetTheme == null || widgetOpacity == null || widgetAccent == null || widgetStyle == null) {
+        final rawApp = prefs.getString(widgetAppearanceKey);
+        if (rawApp != null && rawApp.isNotEmpty) {
+          final parsed = Map<String, dynamic>.from(jsonDecode(rawApp) as Map);
+          appearance = {
+            'theme': widgetTheme ?? parsed['theme']?.toString() ?? 'amoled',
+            'opacity': widgetOpacity ?? (parsed['opacity'] as num?)?.toInt() ?? 96,
+            'accent': widgetAccent ?? parsed['accent']?.toString() ?? 'blue',
+            'style': widgetStyle ?? parsed['style']?.toString() ?? 'modern',
+          };
+        }
+      }
     } catch (_) {}
 
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
@@ -204,6 +228,10 @@ class WidgetService {
       await HomeWidget.saveWidgetData<String>(
         'widget_payload',
         jsonEncode(payload),
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'widget_appearance_json',
+        jsonEncode(appearance),
       );
       await HomeWidget.saveWidgetData<String>(
         'widget_tasks_json',

@@ -6,16 +6,18 @@ import 'package:provider/provider.dart';
 import 'constants/theme.dart';
 import 'firebase_options.dart';
 import 'providers/app_provider.dart';
-import 'screens/achievements_screen.dart';
 import 'screens/auth_screen.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/leaderboard_screen.dart';
 import 'screens/news_screen.dart';
 import 'screens/profile_screen.dart';
+import 'screens/score_badges_screen.dart';
 import 'screens/stats_screen.dart';
 import 'screens/tasks_screen.dart';
 import 'screens/thank_you_screen.dart';
 import 'screens/uni_selector_screen.dart';
+import 'widgets/add_task_wizard_modal.dart';
+import 'widgets/app_drawer.dart';
 import 'widgets/avatar_view.dart';
 import 'widgets/confirm_modal.dart';
 import 'widgets/toast_banner.dart';
@@ -43,36 +45,49 @@ class StudyPlannerApp extends StatefulWidget {
 
 class _StudyPlannerAppState extends State<StudyPlannerApp> {
   String _authInitialMode = 'login';
+  bool _startAtAuthCard = false;
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     final colors = app.colors;
 
+    final baseTheme = ThemeData(
+      useMaterial3: true,
+      fontFamily: 'Outfit',
+      brightness: colors.isDark ? Brightness.dark : Brightness.light,
+      scaffoldBackgroundColor: colors.bg,
+      colorScheme: colors.isDark
+          ? ColorScheme.dark(
+              primary: colors.blue,
+              surface: colors.bgCard,
+            )
+          : ColorScheme.light(
+              primary: colors.blue,
+              surface: colors.bgCard,
+            ),
+    );
+
     return MaterialApp(
       title: 'Study Planner',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: colors.isDark ? Brightness.dark : Brightness.light,
-        scaffoldBackgroundColor: colors.bg,
-        colorScheme: colors.isDark
-            ? ColorScheme.dark(
-                primary: colors.blue,
-                surface: colors.bgCard,
-              )
-            : ColorScheme.light(
-                primary: colors.blue,
-                surface: colors.bgCard,
-              ),
+      theme: baseTheme.copyWith(
+        textTheme: baseTheme.textTheme.apply(
+          fontFamily: 'Outfit',
+          bodyColor: colors.textPrimary,
+          displayColor: colors.textPrimary,
+        ),
       ),
-      home: Stack(
-        children: [
-          _buildRootScreen(app, colors),
-          const ToastBanner(),
-          const ConfirmModalOverlay(),
-        ],
-      ),
+      builder: (context, child) {
+        return Stack(
+          children: [
+            if (child != null) child,
+            const ToastBanner(),
+            const ConfirmModalOverlay(),
+          ],
+        );
+      },
+      home: _buildRootScreen(app, colors),
     );
   }
 
@@ -109,20 +124,33 @@ class _StudyPlannerAppState extends State<StudyPlannerApp> {
 
     if (app.accountDeleted) {
       return ThankYouScreen(
-        onCreateNew: () => setState(() => _authInitialMode = 'signup'),
+        onCreateNew: () => setState(() {
+          _authInitialMode = 'signup';
+          _startAtAuthCard = true;
+        }),
       );
     }
 
     if (app.user == null) {
-      return AuthScreen(initialMode: _authInitialMode);
+      return AuthScreen(
+        initialMode: _authInitialMode,
+        startAtAuthCard: _startAtAuthCard,
+      );
     }
 
     return const _MainShell();
   }
 }
 
-class _MainShell extends StatelessWidget {
+class _MainShell extends StatefulWidget {
   const _MainShell();
+
+  @override
+  State<_MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends State<_MainShell> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   @override
   Widget build(BuildContext context) {
@@ -133,8 +161,6 @@ class _MainShell extends StatelessWidget {
       (id: 'dashboard', label: 'Tasks', icon: LucideIcons.checkSquare),
       (id: 'calendar', label: 'Calendar', icon: LucideIcons.calendar),
       (id: 'stats', label: 'Stats', icon: LucideIcons.barChart2),
-      (id: 'uniselector', label: 'UniFinder', icon: LucideIcons.graduationCap),
-      (id: 'achievements', label: 'Badges', icon: LucideIcons.award),
       (id: 'leaderboard', label: 'Rank', icon: LucideIcons.trophy),
       (id: 'news', label: 'News', icon: LucideIcons.megaphone),
     ];
@@ -152,10 +178,48 @@ class _MainShell extends StatelessWidget {
           tabScreen = const StatsScreen();
           break;
         case 'uniselector':
-          tabScreen = const UniSelectorScreen();
-          break;
-        case 'achievements':
-          tabScreen = const AchievementsScreen();
+          tabScreen = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: InkWell(
+                    onTap: () => app.setActiveTab('dashboard'),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 40),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: colors.bgCard,
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        border: Border.all(color: colors.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(LucideIcons.arrowLeft,
+                              size: 14, color: colors.blue),
+                          const SizedBox(width: 7),
+                          Text(
+                            'Back to Tasks',
+                            style: TextStyle(
+                              color: colors.blue,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const UniSelectorScreen(),
+            ],
+          );
           break;
         case 'leaderboard':
           tabScreen = const LeaderboardScreen();
@@ -185,9 +249,99 @@ class _MainShell extends StatelessWidget {
       );
     }
 
+    final showFab = !app.showProfile && app.activeTab == 'dashboard';
+
     return Scaffold(
+      key: _scaffoldKey,
       backgroundColor: colors.bg,
+      drawer: const AppDrawer(),
+      floatingActionButton: showFab
+          ? FloatingActionButton(
+              onPressed: () => AddTaskWizardModal.show(context),
+              shape: const CircleBorder(),
+              backgroundColor: colors.blue,
+              foregroundColor: Colors.white,
+              elevation: 4,
+              child: const Icon(LucideIcons.plus, size: 24),
+            )
+          : null,
+      bottomNavigationBar: !app.showProfile
+          ? SafeArea(
+              top: false,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: colors.bgCard,
+                  border: Border(top: BorderSide(color: colors.border)),
+                ),
+                child: Row(
+                  children: tabs.map((tab) {
+                    final active = app.activeTab == tab.id;
+                    final showDot = tab.id == 'news' && app.hasUnreadNews;
+                    return Expanded(
+                      child: InkWell(
+                        onTap: () => app.setActiveTab(tab.id),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          decoration: BoxDecoration(
+                            color: active ? colors.blueBg : Colors.transparent,
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Icon(
+                                    tab.icon,
+                                    size: 19,
+                                    color:
+                                        active ? colors.blue : colors.textMuted,
+                                  ),
+                                  if (showDot)
+                                    Positioned(
+                                      top: -2,
+                                      right: -4,
+                                      child: Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          color: colors.red,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                tab.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color:
+                                      active ? colors.blue : colors.textMuted,
+                                  fontSize: 10.5,
+                                  fontWeight: active
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            )
+          : null,
       body: SafeArea(
+        bottom: app.showProfile,
         child: Column(
           children: [
             // TOP HEADER
@@ -258,28 +412,33 @@ class _MainShell extends StatelessWidget {
                       ],
                     ),
                   ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: colors.goldBg,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                      border: Border.all(color: colors.goldBorder),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(MdiIcons.star, size: 13, color: colors.gold),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${app.totalEarnedPoints}',
-                          style: TextStyle(
-                            color: colors.goldLight,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
+                  // CLICKABLE SCORE INDICATOR -> SCORE & BADGES SCREEN
+                  InkWell(
+                    onTap: () => ScoreBadgesScreen.open(context),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: colors.goldBg,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        border: Border.all(color: colors.goldBorder),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(MdiIcons.star, size: 13, color: colors.gold),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${app.totalEarnedPoints}',
+                            style: TextStyle(
+                              color: colors.goldLight,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -290,9 +449,30 @@ class _MainShell extends StatelessWidget {
                       avatar: app.userProfile['avatar']?.toString(),
                       avatarType:
                           app.userProfile['avatarType']?.toString() ?? 'auto',
-                      size: 38,
+                      size: 36,
                       showOnlineDot: !app.isOffline,
                       borderColor: app.showProfile ? colors.blue : null,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // TOP-RIGHT 3-LINE HAMBURGER MENU -> OPENS LEFT-TO-RIGHT DRAWER
+                  InkWell(
+                    onTap: () => _scaffoldKey.currentState?.openDrawer(),
+                    borderRadius: BorderRadius.circular(11),
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: colors.bgInput,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: colors.border),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        LucideIcons.menu,
+                        size: 18,
+                        color: colors.textPrimary,
+                      ),
                     ),
                   ),
                 ],
@@ -313,79 +493,6 @@ class _MainShell extends StatelessWidget {
                     )
                   : bodyContent,
             ),
-
-            // BOTTOM NAVIGATION BAR
-            if (!app.showProfile)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                decoration: BoxDecoration(
-                  color: colors.bgCard,
-                  border: Border(top: BorderSide(color: colors.border)),
-                ),
-                child: Row(
-                  children: tabs.map((tab) {
-                    final active = app.activeTab == tab.id;
-                    final showDot = tab.id == 'news' && app.hasUnreadNews;
-                    return Expanded(
-                      child: InkWell(
-                        onTap: () => app.setActiveTab(tab.id),
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 7),
-                          decoration: BoxDecoration(
-                            color: active ? colors.blueBg : Colors.transparent,
-                            borderRadius: BorderRadius.circular(AppRadius.md),
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  Icon(
-                                    tab.icon,
-                                    size: 18,
-                                    color:
-                                        active ? colors.blue : colors.textMuted,
-                                  ),
-                                  if (showDot)
-                                    Positioned(
-                                      top: -2,
-                                      right: -4,
-                                      child: Container(
-                                        width: 7,
-                                        height: 7,
-                                        decoration: BoxDecoration(
-                                          color: colors.red,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                tab.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color:
-                                      active ? colors.blue : colors.textMuted,
-                                  fontSize: 10,
-                                  fontWeight: active
-                                      ? FontWeight.w800
-                                      : FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
           ],
         ),
       ),

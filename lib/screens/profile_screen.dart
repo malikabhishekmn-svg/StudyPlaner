@@ -76,7 +76,6 @@ class ProfileScreen extends StatelessWidget {
         ? (progressVal / progressRange).clamp(0.0, 1.0)
         : 1.0;
 
-    final showInLeaderboard = app.userProfile['showInLeaderboard'] == true;
     final isDark = app.themeMode == 'dark';
 
     return SingleChildScrollView(
@@ -432,7 +431,7 @@ class ProfileScreen extends StatelessWidget {
                       : MdiIcons.whiteBalanceSunny,
                   title: 'App Theme',
                   desc: isDark
-                      ? 'Clean Dark Mode enabled'
+                      ? 'AMOLED Dark Mode enabled'
                       : 'Clean Light Mode enabled',
                   pillText: isDark ? 'DARK' : 'LIGHT',
                   pillBg: colors.blueBg,
@@ -593,41 +592,6 @@ class ProfileScreen extends StatelessWidget {
                   title: 'Daily Summary',
                   desc: "View today's overview",
                   onTap: () => DailySummaryModal.show(context),
-                  colors: colors,
-                  last: true,
-                ),
-              ],
-            ),
-          ),
-
-          // LEADERBOARD PRIVACY
-          GlassCard(
-            padding: const EdgeInsets.all(18),
-            margin: const EdgeInsets.only(bottom: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'LEADERBOARD PRIVACY',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _ToggleMenuRow(
-                  icon: showInLeaderboard ? LucideIcons.eye : LucideIcons.eyeOff,
-                  title: 'Show in Leaderboard',
-                  desc: 'Let others see your rank & points',
-                  pillText: showInLeaderboard ? 'ON' : 'OFF',
-                  pillBg: showInLeaderboard ? colors.greenBg : colors.redBg,
-                  pillBorder:
-                      showInLeaderboard ? colors.greenBorder : colors.redBorder,
-                  pillColor:
-                      showInLeaderboard ? colors.greenSoft : colors.redSoft,
-                  onTap: app.toggleLeaderboardVisibility,
                   colors: colors,
                   last: true,
                 ),
@@ -1076,7 +1040,6 @@ class _ToggleMenuRow extends StatelessWidget {
   final Color pillColor;
   final VoidCallback onTap;
   final AppColors colors;
-  final bool last;
 
   const _ToggleMenuRow({
     required this.icon,
@@ -1088,13 +1051,12 @@ class _ToggleMenuRow extends StatelessWidget {
     required this.pillColor,
     required this.onTap,
     required this.colors,
-    this.last = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(bottom: last ? 0 : 8),
+      padding: const EdgeInsets.only(bottom: 8),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppRadius.md),
