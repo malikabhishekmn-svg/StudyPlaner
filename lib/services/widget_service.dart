@@ -97,10 +97,26 @@ class WidgetService {
       weeks.add(cells.sublist(i, math.min(i + 7, cells.length)));
     }
 
+    final taskDates = <String, String>{};
+    for (final entry in byDate.entries) {
+      final dateStr = entry.key;
+      final list = entry.value;
+      if (list.isEmpty) continue;
+      final hasOverdue =
+          list.any((t) => t['completed'] != true && dateStr.compareTo(todayStr) < 0);
+      final allDone = list.every((t) => t['completed'] == true);
+      taskDates[dateStr] = hasOverdue
+          ? 'red'
+          : allDone
+              ? 'green'
+              : 'amber';
+    }
+
     return {
       'monthTitle': DateFormat('MMMM y').format(now),
       'todayDayLabel': DateFormat('EEE d').format(now),
       'weeks': weeks,
+      'taskDates': taskDates,
     };
   }
 
@@ -145,6 +161,7 @@ class WidgetService {
         'id': t['id']?.toString() ?? '',
         'title': t['title']?.toString() ?? 'Untitled Task',
         'completed': t['completed'] == true,
+        'deadline': deadline,
         'isOverdue': deadline.isNotEmpty && deadline.compareTo(todayStr) < 0,
         'meta': meta,
       };
@@ -158,6 +175,14 @@ class WidgetService {
       storedHealth: treeHealth,
     );
     final calendar = buildCalendarWeeks(allTasks);
+    String examDateStr = '';
+    if (examDate != null && examDate.isNotEmpty) {
+      final parsedExam = DateTime.tryParse(examDate)?.toLocal();
+      if (parsedExam != null) {
+        examDateStr = getDateStrFromDate(parsedExam);
+      }
+    }
+    calendar['examDateStr'] = examDateStr;
 
     return {
       'tasks': mappedTasks,
@@ -167,6 +192,8 @@ class WidgetService {
       'countdown': {
         'primaryText': countdown.primaryText,
         'secondaryText': countdown.secondaryText,
+        'examDateIso': examDate ?? '',
+        'examDisplayMode': examDisplayMode,
         'treeStage': tree.stage,
         'treeHealth': tree.health,
         'treeShortLabel': tree.shortLabel,

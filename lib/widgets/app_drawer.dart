@@ -4,8 +4,10 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:provider/provider.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
+import '../screens/tutorial_video_screen.dart';
 import '../screens/widget_settings_screen.dart';
 import 'profile_modals.dart';
+import 'reviews_modal.dart';
 
 class AppDrawer extends StatelessWidget {
   const AppDrawer({super.key});
@@ -89,7 +91,7 @@ class AppDrawer extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              'v2.1.1',
+                              'v2.1.3',
                               style: TextStyle(
                                 color: colors.textMuted,
                                 fontSize: 11,
@@ -97,6 +99,35 @@ class AppDrawer extends StatelessWidget {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                      Tooltip(
+                        message: app.themeMode == 'dark'
+                            ? 'Switch to Light Mode'
+                            : 'Switch to Dark Mode',
+                        child: InkWell(
+                          onTap: app.toggleThemeMode,
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: colors.bgInput,
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.sm),
+                              border: Border.all(color: colors.border),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              app.themeMode == 'dark'
+                                  ? LucideIcons.sun
+                                  : LucideIcons.moon,
+                              size: 16,
+                              color: app.themeMode == 'dark'
+                                  ? colors.gold
+                                  : colors.blue,
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -131,91 +162,41 @@ class AppDrawer extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
                 children: [
-                  // Show Leaderboard (Toggle moved from Profile)
-                  InkWell(
+                  _DrawerToggleItem(
+                    icon: showInLeaderboard
+                        ? LucideIcons.eye
+                        : LucideIcons.eyeOff,
+                    title: 'Show Leaderboard',
+                    subtitle: showInLeaderboard ? 'Visible to others' : 'Hidden',
+                    enabled: showInLeaderboard,
+                    colors: colors,
                     onTap: app.toggleLeaderboardVisibility,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 11),
-                      margin: const EdgeInsets.only(bottom: 8),
-                      decoration: BoxDecoration(
-                        color: colors.bgInput,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(color: colors.border),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: colors.blueBg,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              showInLeaderboard
-                                  ? LucideIcons.eye
-                                  : LucideIcons.eyeOff,
-                              size: 16,
-                              color: colors.blue,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Show Leaderboard',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: colors.textPrimary,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Text(
-                                  showInLeaderboard ? 'Visible to others' : 'Hidden',
-                                  style: TextStyle(
-                                    color: colors.textMuted,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: showInLeaderboard
-                                  ? colors.greenBg
-                                  : colors.redBg,
-                              borderRadius:
-                                  BorderRadius.circular(AppRadius.pill),
-                              border: Border.all(
-                                color: showInLeaderboard
-                                    ? colors.greenBorder
-                                    : colors.redBorder,
-                              ),
-                            ),
-                            child: Text(
-                              showInLeaderboard ? 'ON' : 'OFF',
-                              style: TextStyle(
-                                color: showInLeaderboard
-                                    ? colors.greenSoft
-                                    : colors.redSoft,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                  ),
+
+                  _DrawerToggleItem(
+                    icon: app.dailyMotivationEnabled
+                        ? MdiIcons.bellRingOutline
+                        : MdiIcons.bellOffOutline,
+                    title: 'Daily Motivation',
+                    subtitle: app.dailyMotivationEnabled
+                        ? '8:00 AM & 6:00 PM boost'
+                        : 'Reminders muted',
+                    enabled: app.dailyMotivationEnabled,
+                    colors: colors,
+                    onTap: app.toggleDailyMotivation,
+                  ),
+
+                  _DrawerToggleItem(
+                    icon: app.notificationSoundEnabled
+                        ? LucideIcons.volume2
+                        : LucideIcons.volumeX,
+                    title: 'Notification Sound',
+                    subtitle: app.notificationSoundEnabled
+                        ? 'Alert tones enabled'
+                        : 'Silent alerts',
+                    enabled: app.notificationSoundEnabled,
+                    colors: colors,
+                    onTap: app.toggleNotificationSound,
                   ),
 
                   _DrawerNavItem(
@@ -250,6 +231,28 @@ class AppDrawer extends StatelessWidget {
                     onTap: () {
                       Navigator.of(context).pop();
                       WidgetSettingsScreen.open(context);
+                    },
+                  ),
+
+                  _DrawerNavItem(
+                    icon: LucideIcons.playCircle,
+                    title: 'How It Works',
+                    subtitle: 'Watch the app walkthrough',
+                    colors: colors,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      TutorialVideoScreen.open(context);
+                    },
+                  ),
+
+                  _DrawerNavItem(
+                    icon: MdiIcons.starOutline,
+                    title: 'Reviews',
+                    subtitle: 'Rate & send feedback',
+                    colors: colors,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      ReviewsModal.show(context);
                     },
                   ),
                 ],
@@ -288,6 +291,101 @@ class AppDrawer extends StatelessWidget {
                       ),
                     ],
                   ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DrawerToggleItem extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool enabled;
+  final AppColors colors;
+  final VoidCallback onTap;
+
+  const _DrawerToggleItem({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.enabled,
+    required this.colors,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: colors.bgInput,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          border: Border.all(color: colors.border),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: colors.blueBg,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(icon, size: 16, color: colors.blue),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colors.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colors.textMuted,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: enabled ? colors.greenBg : colors.redBg,
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+                border: Border.all(
+                  color: enabled ? colors.greenBorder : colors.redBorder,
+                ),
+              ),
+              child: Text(
+                enabled ? 'ON' : 'OFF',
+                style: TextStyle(
+                  color: enabled ? colors.greenSoft : colors.redSoft,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
             ),

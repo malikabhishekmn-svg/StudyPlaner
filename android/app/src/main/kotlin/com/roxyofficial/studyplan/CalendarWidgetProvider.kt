@@ -1,17 +1,15 @@
 package com.roxyofficial.studyplan
 
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.Typeface
+import android.view.View
 import android.widget.RemoteViews
+import es.antonborri.home_widget.HomeWidgetPlugin
 import es.antonborri.home_widget.HomeWidgetProvider
-import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -19,12 +17,48 @@ import java.util.Locale
 
 class CalendarWidgetProvider : HomeWidgetProvider() {
 
+    private data class DayCell(
+        val day: Int,
+        val otherMonth: Boolean,
+        val isToday: Boolean,
+        val isExamDay: Boolean,
+        val dotKey: String // "", "red", "green", "amber"
+    )
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        WidgetRefreshScheduler.schedule(context)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        val action = intent.action
+        if (action == Intent.ACTION_DATE_CHANGED ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED ||
+            action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            try {
+                val mgr = AppWidgetManager.getInstance(context)
+                val ids = mgr.getAppWidgetIds(ComponentName(context, CalendarWidgetProvider::class.java))
+                if (ids.isNotEmpty()) {
+                    onUpdate(context, mgr, ids, HomeWidgetPlugin.getData(context))
+                }
+                WidgetRefreshScheduler.schedule(context)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
+        WidgetRefreshScheduler.schedule(context)
+
         val appearance = try {
             WidgetAppearanceHelper.load(widgetData)
         } catch (_: Exception) {
@@ -33,24 +67,42 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
 
         val json = try {
             val raw = widgetData.getString("widget_calendar_json", null)
-            if (!raw.isNullOrEmpty()) JSONObject(raw) else buildFallbackCalendar()
+            if (!raw.isNullOrEmpty()) JSONObject(raw) else JSONObject()
         } catch (_: Exception) {
-            buildFallbackCalendar()
+            JSONObject()
         }
 
-        val monthTitle = json.optString("monthTitle", "Calendar")
-        val todayDayLabel = json.optString("todayDayLabel", "Today")
-        val weeksArr = json.optJSONArray("weeks") ?: JSONArray()
+        val taskDatesObj = json.optJSONObject("taskDates") ?: JSONObject()
+        val examDateStr = json.optString("examDateStr", "")
 
-        val gridBitmap = try {
-            drawCalendarBitmap(weeksArr, appearance)
-        } catch (_: Exception) {
-            null
-        }
+        val cal = Calendar.getInstance()
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH)
+        val todayDay = cal.get(Calendar.DAY_OF_MONTH)
+        val monthTitle = SimpleDateFormat("MMMM yyyy", Locale.US).format(cal.time)
+        val todayStr = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, todayDay)
+        val todayDot = taskDatesObj.optString(todayStr, "")
+        val todayPillText = SimpleDateFormat("EEE, MMM d", Locale.US).format(cal.time)
+
+        val cells = buildMondayFirstCells(year, month, todayDay, todayStr, taskDatesObj, examDateStr)
+        val numRows = (cells.size / 7).coerceIn(5, 6)
+
+        val rowIds = intArrayOf(
+            R.id.cal_row_0, R.id.cal_row_1, R.id.cal_row_2,
+            R.id.cal_row_3, R.id.cal_row_4, R.id.cal_row_5
+        )
         val weekdayIds = intArrayOf(
             R.id.cal_w_0, R.id.cal_w_1, R.id.cal_w_2,
             R.id.cal_w_3, R.id.cal_w_4, R.id.cal_w_5, R.id.cal_w_6
         )
+
+        val todayBgRes = when (appearance.accent) {
+            "emerald" -> R.drawable.widget_cal_today_emerald
+            "purple" -> R.drawable.widget_cal_today_purple
+            "gold" -> R.drawable.widget_cal_today_gold
+            else -> R.drawable.widget_cal_today_blue
+        }
+        val otherMonthColor = Color.parseColor(if (appearance.isLight) "#A1A1AA" else "#52525B")
 
         val launchIntent = WidgetAppearanceHelper.buildLaunchPendingIntent(context)
 
@@ -60,21 +112,64 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
                 views.setOnClickPendingIntent(R.id.widget_calendar_root, launchIntent)
 
                 views.setImageViewResource(R.id.widget_bg_image, appearance.bgDrawableRes)
-                if (appearance.bgAlpha255 < 245) {
+                if (appearance.bgAlpha255 < 250) {
                     views.setInt(R.id.widget_bg_image, "setImageAlpha", appearance.bgAlpha255)
-                } else {
-                    views.setInt(R.id.widget_bg_image, "setImageAlpha", 255)
                 }
                 views.setInt(R.id.calendar_grid_card, "setBackgroundResource", appearance.cardDrawableRes)
 
                 views.setTextViewText(R.id.calendar_month_title, monthTitle)
                 views.setTextColor(R.id.calendar_month_title, appearance.textPrimary)
-                views.setTextViewText(R.id.calendar_today_pill, todayDayLabel)
+                views.setTextViewText(
+                    R.id.calendar_today_pill,
+                    if (todayDot.isNotEmpty()) "$todayPillText • Tasks" else todayPillText
+                )
+
                 for (wid in weekdayIds) {
                     views.setTextColor(wid, appearance.textMuted)
                 }
-                if (gridBitmap != null) {
-                    views.setImageViewBitmap(R.id.calendar_grid_image, gridBitmap)
+
+                for (r in 0 until 6) {
+                    views.setViewVisibility(rowIds[r], if (r < numRows) View.VISIBLE else View.GONE)
+                }
+
+                for (i in 0 until minOf(42, cells.size)) {
+                    val cell = cells[i]
+                    val dayResId = context.resources.getIdentifier("cal_day_$i", "id", context.packageName)
+                    val dotResId = context.resources.getIdentifier("cal_dot_$i", "id", context.packageName)
+                    if (dayResId == 0 || dotResId == 0) continue
+
+                    views.setTextViewText(dayResId, cell.day.toString())
+                    when {
+                        cell.otherMonth -> {
+                            views.setInt(dayResId, "setBackgroundResource", 0)
+                            views.setTextColor(dayResId, otherMonthColor)
+                        }
+                        cell.isToday -> {
+                            views.setInt(dayResId, "setBackgroundResource", todayBgRes)
+                            views.setTextColor(dayResId, Color.WHITE)
+                        }
+                        cell.isExamDay -> {
+                            views.setInt(dayResId, "setBackgroundResource", R.drawable.widget_cal_exam_ring)
+                            views.setTextColor(dayResId, appearance.textPrimary)
+                        }
+                        else -> {
+                            views.setInt(dayResId, "setBackgroundResource", 0)
+                            views.setTextColor(dayResId, appearance.textPrimary)
+                        }
+                    }
+
+                    if (!cell.otherMonth && (cell.dotKey.isNotEmpty() || cell.isExamDay)) {
+                        val dotDrawable = when {
+                            cell.isToday -> R.drawable.widget_dot_white
+                            cell.dotKey == "red" -> R.drawable.widget_dot_red
+                            cell.dotKey == "green" -> R.drawable.widget_dot_green
+                            else -> R.drawable.widget_dot_amber
+                        }
+                        views.setImageViewResource(dotResId, dotDrawable)
+                        views.setViewVisibility(dotResId, View.VISIBLE)
+                    } else {
+                        views.setViewVisibility(dotResId, View.INVISIBLE)
+                    }
                 }
 
                 appWidgetManager.updateAppWidget(widgetId, views)
@@ -82,143 +177,60 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
                 try {
                     val fallback = RemoteViews(context.packageName, R.layout.widget_calendar)
                     fallback.setOnClickPendingIntent(R.id.widget_calendar_root, launchIntent)
-                    fallback.setTextViewText(R.id.calendar_month_title, "Calendar")
-                    fallback.setTextViewText(R.id.calendar_today_pill, "Today")
+                    fallback.setTextViewText(R.id.calendar_month_title, monthTitle)
+                    fallback.setTextViewText(R.id.calendar_today_pill, todayPillText)
                     appWidgetManager.updateAppWidget(widgetId, fallback)
-                } catch (_: Exception) {}
-            }
-        }
-    }
-
-    private fun buildFallbackCalendar(): JSONObject {
-        val cal = Calendar.getInstance()
-        val year = cal.get(Calendar.YEAR)
-        val month = cal.get(Calendar.MONTH)
-        val todayDay = cal.get(Calendar.DAY_OF_MONTH)
-
-        val monthFmt = SimpleDateFormat("MMMM yyyy", Locale.US)
-        val dayFmt = SimpleDateFormat("EEE d", Locale.US)
-
-        val firstCal = Calendar.getInstance().apply { set(year, month, 1) }
-        val firstDayOfWeek = firstCal.get(Calendar.DAY_OF_WEEK) - 1
-        val daysInMonth = firstCal.getActualMaximum(Calendar.DAY_OF_MONTH)
-        val prevCal = Calendar.getInstance().apply { set(year, month - 1, 1) }
-        val daysInPrev = prevCal.getActualMaximum(Calendar.DAY_OF_MONTH)
-
-        val cells = mutableListOf<JSONObject>()
-        for (i in firstDayOfWeek - 1 downTo 0) {
-            cells.add(JSONObject().apply {
-                put("day", daysInPrev - i)
-                put("otherMonth", true)
-            })
-        }
-        for (d in 1..daysInMonth) {
-            cells.add(JSONObject().apply {
-                put("day", d)
-                put("otherMonth", false)
-                put("isToday", d == todayDay)
-            })
-        }
-        val rem = (7 - (cells.size % 7)) % 7
-        for (i in 1..rem) {
-            cells.add(JSONObject().apply {
-                put("day", i)
-                put("otherMonth", true)
-            })
-        }
-
-        val weeks = JSONArray()
-        for (i in cells.indices step 7) {
-            val row = JSONArray()
-            for (j in 0 until 7) {
-                if (i + j < cells.size) row.put(cells[i + j])
-            }
-            weeks.put(row)
-        }
-
-        return JSONObject().apply {
-            put("monthTitle", monthFmt.format(cal.time))
-            put("todayDayLabel", dayFmt.format(cal.time))
-            put("weeks", weeks)
-        }
-    }
-
-    private fun drawCalendarBitmap(
-        weeksArr: JSONArray,
-        appearance: WidgetAppearanceConfig
-    ): Bitmap {
-        val width = 420
-        val numWeeks = maxOf(1, weeksArr.length())
-        val height = 280
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-
-        val colW = width / 7f
-        val rowH = height / numWeeks.toFloat()
-
-        val boldTypeface = Typeface.create("sans-serif", Typeface.BOLD)
-        val regularTypeface = Typeface.create("sans-serif", Typeface.NORMAL)
-
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            textSize = 16f
-        }
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        val otherMonthColor = Color.parseColor(if (appearance.isLight) "#A1A1AA" else "#52525B")
-        val dayColor = Color.parseColor(if (appearance.isLight) "#18181B" else "#F4F4F5")
-
-        for (w in 0 until weeksArr.length()) {
-            val week = weeksArr.optJSONArray(w) ?: continue
-            for (c in 0 until minOf(7, week.length())) {
-                val cell = week.optJSONObject(c) ?: continue
-                val day = cell.optInt("day", 0)
-                val otherMonth = cell.optBoolean("otherMonth", false)
-                val isToday = cell.optBoolean("isToday", false)
-                val dotColorStr = if (cell.isNull("dotColor")) "" else cell.optString("dotColor", "")
-
-                val cx = c * colW + colW / 2f
-                val cy = w * rowH + rowH / 2f
-
-                if (otherMonth) {
-                    textPaint.color = otherMonthColor
-                    textPaint.typeface = regularTypeface
-                    textPaint.textSize = 14f
-                    canvas.drawText(if (day > 0) day.toString() else "", cx, cy + 5f, textPaint)
-                } else {
-                    if (isToday) {
-                        bgPaint.color = appearance.accentColor
-                        val rect = RectF(
-                            c * colW + 3f,
-                            w * rowH + 3f,
-                            (c + 1) * colW - 3f,
-                            (w + 1) * rowH - 3f
-                        )
-                        canvas.drawRoundRect(rect, 11f, 11f, bgPaint)
-                    }
-
-                    textPaint.color = if (isToday) Color.WHITE else dayColor
-                    textPaint.typeface = if (isToday) boldTypeface else regularTypeface
-                    textPaint.textSize = 16f
-                    val textY = if (dotColorStr.isNotEmpty()) cy + 2f else cy + 5f
-                    canvas.drawText(day.toString(), cx, textY, textPaint)
-
-                    if (dotColorStr.isNotEmpty()) {
-                        dotPaint.color = if (isToday) {
-                            Color.WHITE
-                        } else {
-                            try {
-                                Color.parseColor(dotColorStr)
-                            } catch (_: Exception) {
-                                Color.parseColor("#F59E0B")
-                            }
-                        }
-                        canvas.drawCircle(cx, cy + 13.5f, 3.5f, dotPaint)
-                    }
+                } catch (_: Exception) {
                 }
             }
         }
-        return bmp
+    }
+
+    private fun buildMondayFirstCells(
+        year: Int,
+        month: Int,
+        todayDay: Int,
+        todayStr: String,
+        taskDatesObj: JSONObject,
+        examDateStr: String
+    ): List<DayCell> {
+        val firstCal = Calendar.getInstance().apply { set(year, month, 1) }
+        // Calendar.DAY_OF_WEEK: Sun=1, Mon=2 .. Sat=7 -> Monday-first offset (0=Mon .. 6=Sun)
+        val firstDow = (firstCal.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        val daysInMonth = firstCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+
+        val prevCal = Calendar.getInstance().apply { set(year, month - 1, 1) }
+        val daysInPrev = prevCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+
+        val cells = mutableListOf<DayCell>()
+        for (i in firstDow - 1 downTo 0) {
+            cells.add(DayCell(daysInPrev - i, otherMonth = true, isToday = false, isExamDay = false, dotKey = ""))
+        }
+
+        for (d in 1..daysInMonth) {
+            val dateStr = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, d)
+            val rawDot = taskDatesObj.optString(dateStr, "")
+            val resolvedDot = when {
+                rawDot == "red" -> "red"
+                rawDot == "green" -> "green"
+                rawDot == "amber" -> if (dateStr < todayStr) "red" else "amber"
+                else -> ""
+            }
+            cells.add(
+                DayCell(
+                    day = d,
+                    otherMonth = false,
+                    isToday = d == todayDay,
+                    isExamDay = examDateStr == dateStr,
+                    dotKey = resolvedDot
+                )
+            )
+        }
+
+        val rem = (7 - (cells.size % 7)) % 7
+        for (i in 1..rem) {
+            cells.add(DayCell(i, otherMonth = true, isToday = false, isExamDay = false, dotKey = ""))
+        }
+        return cells
     }
 }

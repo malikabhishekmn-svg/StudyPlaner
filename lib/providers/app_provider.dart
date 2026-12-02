@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:audioplayers/audioplayers.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -34,6 +35,10 @@ class StorageKeys {
   static const String savedDegrees = 'studyPlannerSavedDegrees';
   static const String uniConfig = 'studyPlannerUniConfig';
   static const String widgetAppearance = 'studyPlannerWidgetAppearance';
+  static const String notificationSoundEnabled =
+      'studyPlannerNotificationSoundEnabled';
+  static const String focusProgress = 'studyPlannerFocusProgress';
+  static const String userReview = 'studyPlannerUserReview';
 }
 
 class ToastMessage {
@@ -135,8 +140,23 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   int pendingSyncCount = 0;
   bool isSyncing = false;
   bool dailyMotivationEnabled = true;
+  bool notificationSoundEnabled = true;
   String notificationTone = 'notify.wav';
   String themeMode = 'dark';
+
+  String focusMode = 'focus';
+  int focusCustomFocusMins = 25;
+  int focusCustomShortMins = 5;
+  int focusCustomLongMins = 15;
+  int focusRemainingSeconds = 25 * 60;
+  bool focusRunning = false;
+  String? focusTaskId;
+  int todayFocusSessions = 0;
+  int todayFocusMinutes = 0;
+  String _focusDateKey = '';
+  DateTime? _focusEndTime;
+  Timer? _focusTicker;
+  AudioPlayer? _focusAudioPlayer;
   String? examDate;
   String examDisplayMode = 'days';
   int treeHealth = 50;
@@ -181,6 +201,21 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   AppColors get colors => AppColors.fromMode(themeMode);
   bool get isAdmin => user?.email != null && user!.email == adminEmail;
 
+  int get focusDurationMinutes => focusMode == 'short'
+      ? focusCustomShortMins
+      : focusMode == 'long'
+          ? focusCustomLongMins
+          : focusCustomFocusMins;
+  int get focusTotalSeconds => focusDurationMinutes * 60;
+  String get focusModeLabel => focusMode == 'short'
+      ? 'Short Break'
+      : focusMode == 'long'
+          ? 'Long Break'
+          : 'Focus Session';
+  double get focusProgress => focusTotalSeconds <= 0
+      ? 0.0
+      : (1.0 - (focusRemainingSeconds / focusTotalSeconds)).clamp(0.0, 1.0);
+
   StudyTreeState get studyTree => computeTreeState(
         allTasks: allTasks,
         currentStreak: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
@@ -205,6 +240,8 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _toastTimer?.cancel();
+    _focusTicker?.cancel();
+    _focusAudioPlayer?.dispose();
     _cleanupUserListeners();
     _authSub?.cancel();
     _versionSub?.cancel();
@@ -251,6 +288,14 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
       pendingSyncCount = q.length;
+      if (focusRunning && _focusEndTime != null) {
+        final rem = _focusEndTime!.difference(DateTime.now()).inSeconds;
+        if (rem <= 0) {
+          unawaited(_completeFocusSession());
+        } else {
+          focusRemainingSeconds = rem;
+        }
+      }
       notifyListeners();
       _syncWidgetsNow();
       if (!isOffline) {
@@ -293,6 +338,19 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
 
       notificationTone = await NotificationService.getSelectedNotificationTone();
+      notificationSoundEnabled =
+          await NotificationService.isNotificationSoundEnabled();
+
+      final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      _focusDateKey = todayKey;
+      final focusRaw = prefs.getString(StorageKeys.focusProgress);
+      if (focusRaw != null && focusRaw.isNotEmpty) {
+        final parsed = Map<String, dynamic>.from(jsonDecode(focusRaw) as Map);
+        if (parsed['date'] == todayKey) {
+          todayFocusSessions = (parsed['sessions'] as num?)?.toInt() ?? 0;
+          todayFocusMinutes = (parsed['minutes'] as num?)?.toInt() ?? 0;
+        }
+      }
 
       final examRaw = prefs.getString(StorageKeys.examConfig);
       if (examRaw != null && examRaw.isNotEmpty) {
@@ -377,7 +435,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _listenVersionCheck() async {
-    String currentVersion = '2.1.1';
+    String currentVersion = '2.1.3';
     try {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) {
@@ -1005,10 +1063,47 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   void toggleThemeMode() {
     themeMode = themeMode == 'light' ? 'dark' : 'light';
+    widgetTheme = themeMode == 'light' ? 'light' : 'amoled';
     notifyListeners();
     SharedPreferences.getInstance()
         .then((prefs) => prefs.setString(StorageKeys.themeMode, themeMode))
         .catchError((_) => false);
+    _saveJsonPref(StorageKeys.widgetAppearance, {
+      'theme': widgetTheme,
+      'opacity': widgetOpacity,
+      'accent': widgetAccent,
+      'style': widgetStyle,
+    });
+    _syncWidgetsNow();
+  }
+
+  Future<void> toggleNotificationSound() async {
+    final next = !notificationSoundEnabled;
+    notificationSoundEnabled = next;
+    notifyListeners();
+    await NotificationService.saveNotificationSoundEnabled(next);
+
+    for (final t in allTasks) {
+      if (t['completed'] != true) {
+        final remDate = getTaskReminderDate(t);
+        if (remDate != null &&
+            remDate.millisecondsSinceEpoch >
+                DateTime.now().millisecondsSinceEpoch + 5000) {
+          await NotificationService.scheduleTaskReminders(t, notificationTone);
+        }
+      }
+    }
+    if (examDate != null && examDate!.isNotEmpty) {
+      await NotificationService.scheduleExamAlerts(examDate, notificationTone);
+    }
+    await NotificationService.syncDailyMotivationalNotifications(
+      dailyMotivationEnabled,
+    );
+
+    showToast(
+      next ? 'Notification sounds enabled.' : 'Notifications set to silent.',
+      type: next ? 'success' : 'info',
+    );
   }
 
   Future<void> updateExamConfig({
@@ -1372,6 +1467,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final ref = await _db.collection('tasks').add(payload);
       await NotificationService.scheduleTaskReminders({'id': ref.id, ...payload});
+      _syncWidgetsNow();
       showToast('Task added to your study plan!', type: 'task-added');
       return true;
     } catch (err) {
@@ -1710,6 +1806,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         try {
           await applyTreeBoostLocal();
           notifyListeners();
+          _syncWidgetsNow();
           await _db.collection('tasks').doc(taskId).update(taskPatch);
           await _db.collection('userStats').doc(current.uid).set(
             {
@@ -2201,5 +2298,201 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     final dt = DateTime.tryParse('${dateStr}T00:00:00');
     final dateLabel = dt != null ? DateFormat('EEEE, MMM d').format(dt) : dateStr;
     showToast('Adding task for $dateLabel', type: 'info');
+  }
+
+  void setFocusMode(String mode) {
+    if (mode != 'focus' && mode != 'short' && mode != 'long') return;
+    _focusTicker?.cancel();
+    focusRunning = false;
+    _focusEndTime = null;
+    focusMode = mode;
+    focusRemainingSeconds = focusDurationMinutes * 60;
+    notifyListeners();
+  }
+
+  void adjustFocusMinutes(int delta) {
+    if (focusRunning) return;
+    if (focusMode == 'short') {
+      focusCustomShortMins = (focusCustomShortMins + delta).clamp(1, 30);
+    } else if (focusMode == 'long') {
+      focusCustomLongMins = (focusCustomLongMins + delta).clamp(5, 60);
+    } else {
+      focusCustomFocusMins = (focusCustomFocusMins + delta).clamp(5, 90);
+    }
+    focusRemainingSeconds = focusDurationMinutes * 60;
+    notifyListeners();
+  }
+
+  void setFocusTaskId(String? taskId) {
+    focusTaskId = (taskId != null && taskId.isNotEmpty) ? taskId : null;
+    notifyListeners();
+  }
+
+  void toggleFocusRunning() {
+    if (focusRunning) {
+      _focusTicker?.cancel();
+      if (_focusEndTime != null) {
+        final rem = _focusEndTime!.difference(DateTime.now()).inSeconds;
+        focusRemainingSeconds = rem.clamp(0, focusTotalSeconds);
+      }
+      focusRunning = false;
+      _focusEndTime = null;
+      notifyListeners();
+      return;
+    }
+
+    if (focusRemainingSeconds <= 0) {
+      focusRemainingSeconds = focusDurationMinutes * 60;
+    }
+    focusRunning = true;
+    _focusEndTime = DateTime.now().add(Duration(seconds: focusRemainingSeconds));
+    _focusTicker?.cancel();
+    _focusTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_focusEndTime == null) return;
+      final rem = _focusEndTime!.difference(DateTime.now()).inSeconds;
+      if (rem <= 0) {
+        unawaited(_completeFocusSession());
+      } else if (rem != focusRemainingSeconds) {
+        focusRemainingSeconds = rem;
+        notifyListeners();
+      }
+    });
+    notifyListeners();
+  }
+
+  void resetFocusTimer() {
+    _focusTicker?.cancel();
+    focusRunning = false;
+    _focusEndTime = null;
+    focusRemainingSeconds = focusDurationMinutes * 60;
+    notifyListeners();
+  }
+
+  void skipFocusSession() {
+    _focusTicker?.cancel();
+    focusRunning = false;
+    _focusEndTime = null;
+    if (focusMode == 'focus') {
+      focusMode = (todayFocusSessions > 0 && (todayFocusSessions + 1) % 4 == 0)
+          ? 'long'
+          : 'short';
+    } else {
+      focusMode = 'focus';
+    }
+    focusRemainingSeconds = focusDurationMinutes * 60;
+    notifyListeners();
+  }
+
+  Future<void> _completeFocusSession() async {
+    _focusTicker?.cancel();
+    focusRunning = false;
+    _focusEndTime = null;
+    final completedLabel = focusModeLabel;
+    final completedMins = focusDurationMinutes;
+
+    final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    if (_focusDateKey != todayKey) {
+      _focusDateKey = todayKey;
+      todayFocusSessions = 0;
+      todayFocusMinutes = 0;
+    }
+
+    if (focusMode == 'focus') {
+      todayFocusSessions += 1;
+      todayFocusMinutes += completedMins;
+      await _saveJsonPref(StorageKeys.focusProgress, {
+        'date': todayKey,
+        'sessions': todayFocusSessions,
+        'minutes': todayFocusMinutes,
+      });
+    }
+
+    String? taskTitle;
+    if (focusTaskId != null) {
+      for (final t in allTasks) {
+        if (t['id']?.toString() == focusTaskId) {
+          taskTitle = t['title']?.toString();
+          break;
+        }
+      }
+    }
+
+    if (notificationSoundEnabled) {
+      try {
+        _focusAudioPlayer ??= AudioPlayer();
+        final meta = NotificationService.getToneMeta(notificationTone);
+        await _focusAudioPlayer!.stop();
+        await _focusAudioPlayer!.play(AssetSource(meta.assetPath));
+      } catch (_) {}
+    }
+
+    await NotificationService.sendFocusCompleteNotification(
+      modeLabel: completedLabel,
+      taskTitle: taskTitle,
+    );
+
+    showToast(
+      focusMode == 'focus'
+          ? 'Focus session complete! Take a well-earned break.'
+          : '$completedLabel finished. Ready to focus!',
+      type: 'success',
+    );
+
+    if (focusMode == 'focus') {
+      focusMode = (todayFocusSessions % 4 == 0) ? 'long' : 'short';
+    } else {
+      focusMode = 'focus';
+    }
+    focusRemainingSeconds = focusDurationMinutes * 60;
+    notifyListeners();
+  }
+
+  Future<Map<String, dynamic>?> getSavedReview() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(StorageKeys.userReview);
+      if (raw == null || raw.isEmpty) return null;
+      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> submitReview({
+    required int rating,
+    required String comment,
+  }) async {
+    final safeRating = rating.clamp(1, 5);
+    final trimmedComment = comment.trim();
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final current = _auth.currentUser;
+    final userName = (userProfile['nickname']?.toString().trim().isNotEmpty == true)
+        ? userProfile['nickname'].toString().trim()
+        : (current?.displayName?.trim().isNotEmpty == true
+            ? current!.displayName!.trim()
+            : 'Student');
+
+    final payload = <String, dynamic>{
+      'userId': current?.uid ?? 'local',
+      'userName': userName,
+      'rating': safeRating,
+      'comment': trimmedComment,
+      'appVersion': '2.1.3',
+      'updatedAt': nowIso,
+    };
+
+    await _saveJsonPref(StorageKeys.userReview, payload);
+
+    if (current != null && !isOffline) {
+      try {
+        await _db
+            .collection('reviews')
+            .doc(current.uid)
+            .set(payload, SetOptions(merge: true));
+      } catch (_) {}
+    }
+
+    showToast('Thank you for rating StudyPlaner!', type: 'success');
+    return true;
   }
 }

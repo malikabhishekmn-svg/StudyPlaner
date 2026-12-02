@@ -6,8 +6,10 @@ import 'package:provider/provider.dart';
 import 'constants/theme.dart';
 import 'firebase_options.dart';
 import 'providers/app_provider.dart';
+import 'services/tutorial_service.dart';
 import 'screens/auth_screen.dart';
 import 'screens/calendar_screen.dart';
+import 'screens/focus_screen.dart';
 import 'screens/leaderboard_screen.dart';
 import 'screens/news_screen.dart';
 import 'screens/profile_screen.dart';
@@ -21,6 +23,7 @@ import 'widgets/app_drawer.dart';
 import 'widgets/avatar_view.dart';
 import 'widgets/confirm_modal.dart';
 import 'widgets/toast_banner.dart';
+import 'widgets/tutorial_welcome_modal.dart';
 import 'widgets/update_banner.dart';
 
 Future<void> main() async {
@@ -151,6 +154,28 @@ class _MainShell extends StatefulWidget {
 
 class _MainShellState extends State<_MainShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  bool _checkedTutorialPopup = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeShowTutorialPopup();
+    });
+  }
+
+  Future<void> _maybeShowTutorialPopup() async {
+    if (_checkedTutorialPopup || !mounted) return;
+    _checkedTutorialPopup = true;
+
+    final seen = await TutorialService.hasSeenTutorialVideo();
+    if (seen || !mounted) return;
+
+    final url = await TutorialService.getTutorialVideoUrl();
+    if (url.isEmpty || !mounted) return;
+
+    await TutorialWelcomeModal.show(context, videoUrl: url);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -159,6 +184,7 @@ class _MainShellState extends State<_MainShell> {
 
     final tabs = [
       (id: 'dashboard', label: 'Tasks', icon: LucideIcons.checkSquare),
+      (id: 'focus', label: 'Focus', icon: LucideIcons.timer),
       (id: 'calendar', label: 'Calendar', icon: LucideIcons.calendar),
       (id: 'stats', label: 'Stats', icon: LucideIcons.barChart2),
       (id: 'leaderboard', label: 'Rank', icon: LucideIcons.trophy),
@@ -171,6 +197,9 @@ class _MainShellState extends State<_MainShell> {
     } else {
       Widget tabScreen;
       switch (app.activeTab) {
+        case 'focus':
+          tabScreen = const FocusScreen();
+          break;
         case 'calendar':
           tabScreen = const CalendarScreen();
           break;
@@ -278,7 +307,10 @@ class _MainShellState extends State<_MainShell> {
                 child: Row(
                   children: tabs.map((tab) {
                     final active = app.activeTab == tab.id;
-                    final showDot = tab.id == 'news' && app.hasUnreadNews;
+                    final showDot = (tab.id == 'news' && app.hasUnreadNews) ||
+                        (tab.id == 'focus' && app.focusRunning);
+                    final dotColor =
+                        tab.id == 'focus' ? colors.green : colors.red;
                     return Expanded(
                       child: InkWell(
                         onTap: () => app.setActiveTab(tab.id),
@@ -301,19 +333,19 @@ class _MainShellState extends State<_MainShell> {
                                     color:
                                         active ? colors.blue : colors.textMuted,
                                   ),
-                                  if (showDot)
-                                    Positioned(
-                                      top: -2,
-                                      right: -4,
-                                      child: Container(
-                                        width: 7,
-                                        height: 7,
-                                        decoration: BoxDecoration(
-                                          color: colors.red,
-                                          shape: BoxShape.circle,
+                                    if (showDot)
+                                      Positioned(
+                                        top: -2,
+                                        right: -4,
+                                        child: Container(
+                                          width: 7,
+                                          height: 7,
+                                          decoration: BoxDecoration(
+                                            color: dotColor,
+                                            shape: BoxShape.circle,
+                                          ),
                                         ),
                                       ),
-                                    ),
                                 ],
                               ),
                               const SizedBox(height: 3),

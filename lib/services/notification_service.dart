@@ -11,6 +11,7 @@ const String _taskNotifMapKey = 'studyPlannerTaskNotifIds';
 const String _dailyMotivIdsKey = 'studyPlannerDailyMotivationIds';
 const String _examAlertIdsKey = 'studyPlannerExamAlertIds';
 const String notificationToneKey = 'studyPlannerNotificationTone';
+const String notificationSoundEnabledKey = 'studyPlannerNotificationSoundEnabled';
 
 class NotificationToneMeta {
   final String id;
@@ -82,10 +83,32 @@ class NotificationService {
     );
   }
 
-  static String getChannelForTone(String baseChannel, String? toneId) {
+  static String getChannelForTone(
+    String baseChannel,
+    String? toneId, {
+    bool soundEnabled = true,
+  }) {
+    if (!soundEnabled) return '${baseChannel}_silent';
     final tone = getToneMeta(toneId);
     if (tone.id == 'notify.wav') return baseChannel;
     return '${baseChannel}_${tone.channelSuffix}';
+  }
+
+  static Future<bool> isNotificationSoundEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(notificationSoundEnabledKey) ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<bool> saveNotificationSoundEnabled(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(notificationSoundEnabledKey, enabled);
+    } catch (_) {}
+    return enabled;
   }
 
   static Future<String> getSelectedNotificationTone() async {
@@ -171,7 +194,86 @@ class NotificationService {
                 ledColor: const Color(0xFF2563EB),
               ),
             );
+
+            final focusChannelId = tone.id == 'notify.wav'
+                ? 'focus_alerts'
+                : 'focus_alerts_${tone.channelSuffix}';
+            await androidPlugin.createNotificationChannel(
+              AndroidNotificationChannel(
+                focusChannelId,
+                tone.id == 'notify.wav'
+                    ? 'Focus Timer Alerts'
+                    : 'Focus Timer Alerts (${tone.label})',
+                importance: Importance.high,
+                sound: RawResourceAndroidNotificationSound(tone.rawName),
+                enableVibration: true,
+                vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
+                enableLights: true,
+                ledColor: const Color(0xFF2563EB),
+              ),
+            );
           }
+
+          await androidPlugin.createNotificationChannel(
+            AndroidNotificationChannel(
+              'study_reminders_silent',
+              'Study Reminders (Silent)',
+              importance: Importance.high,
+              playSound: false,
+              enableVibration: true,
+              vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
+              enableLights: true,
+              ledColor: const Color(0xFF3B82F6),
+            ),
+          );
+
+          await androidPlugin.createNotificationChannel(
+            AndroidNotificationChannel(
+              'exam_alerts_silent',
+              'Exam Alerts (Silent)',
+              importance: Importance.high,
+              playSound: false,
+              enableVibration: true,
+              vibrationPattern: Int64List.fromList([0, 260, 140, 260]),
+              enableLights: true,
+              ledColor: const Color(0xFF2563EB),
+            ),
+          );
+
+          await androidPlugin.createNotificationChannel(
+            AndroidNotificationChannel(
+              'focus_alerts_silent',
+              'Focus Timer Alerts (Silent)',
+              importance: Importance.high,
+              playSound: false,
+              enableVibration: true,
+              vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
+              enableLights: true,
+              ledColor: const Color(0xFF2563EB),
+            ),
+          );
+
+          await androidPlugin.createNotificationChannel(
+            const AndroidNotificationChannel(
+              'daily_motivation_silent',
+              'Daily Motivation (Silent)',
+              importance: Importance.defaultImportance,
+              playSound: false,
+              enableLights: true,
+              ledColor: Color(0xFF3B82F6),
+            ),
+          );
+
+          await androidPlugin.createNotificationChannel(
+            const AndroidNotificationChannel(
+              'news_updates_silent',
+              'News & Announcements (Silent)',
+              importance: Importance.high,
+              playSound: false,
+              enableLights: true,
+              ledColor: Color(0xFF4F46E5),
+            ),
+          );
 
           await androidPlugin.createNotificationChannel(
             AndroidNotificationChannel(
@@ -281,7 +383,12 @@ class NotificationService {
         ? getToneMeta(explicitToneId).id
         : await getSelectedNotificationTone();
     final tone = getToneMeta(toneId);
-    final channelId = getChannelForTone('study_reminders', toneId);
+    final soundEnabled = await isNotificationSoundEnabled();
+    final channelId = getChannelForTone(
+      'study_reminders',
+      toneId,
+      soundEnabled: soundEnabled,
+    );
 
     final className = task['className']?.toString() ?? '';
     final deadline = task['deadline']?.toString() ?? '';
@@ -300,14 +407,22 @@ class NotificationService {
         NotificationDetails(
           android: AndroidNotificationDetails(
             channelId,
-            tone.id == 'notify.wav'
-                ? 'Study Reminders'
-                : 'Study Reminders (${tone.label})',
+            !soundEnabled
+                ? 'Study Reminders (Silent)'
+                : (tone.id == 'notify.wav'
+                    ? 'Study Reminders'
+                    : 'Study Reminders (${tone.label})'),
             importance: Importance.high,
             priority: Priority.high,
-            sound: RawResourceAndroidNotificationSound(tone.rawName),
+            playSound: soundEnabled,
+            sound: soundEnabled
+                ? RawResourceAndroidNotificationSound(tone.rawName)
+                : null,
           ),
-          iOS: DarwinNotificationDetails(sound: tone.id),
+          iOS: DarwinNotificationDetails(
+            presentSound: soundEnabled,
+            sound: soundEnabled ? tone.id : null,
+          ),
         ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
@@ -350,7 +465,12 @@ class NotificationService {
           ? getToneMeta(explicitToneId).id
           : await getSelectedNotificationTone();
       final tone = getToneMeta(toneId);
-      final channelId = getChannelForTone('exam_alerts', toneId);
+      final soundEnabled = await isNotificationSoundEnabled();
+      final channelId = getChannelForTone(
+        'exam_alerts',
+        toneId,
+        soundEnabled: soundEnabled,
+      );
       final nowMs = DateTime.now().millisecondsSinceEpoch;
 
       final milestones = [
@@ -386,14 +506,22 @@ class NotificationService {
             NotificationDetails(
               android: AndroidNotificationDetails(
                 channelId,
-                tone.id == 'notify.wav'
-                    ? 'Exam Alerts'
-                    : 'Exam Alerts (${tone.label})',
+                !soundEnabled
+                    ? 'Exam Alerts (Silent)'
+                    : (tone.id == 'notify.wav'
+                        ? 'Exam Alerts'
+                        : 'Exam Alerts (${tone.label})'),
                 importance: Importance.high,
                 priority: Priority.high,
-                sound: RawResourceAndroidNotificationSound(tone.rawName),
+                playSound: soundEnabled,
+                sound: soundEnabled
+                    ? RawResourceAndroidNotificationSound(tone.rawName)
+                    : null,
               ),
-              iOS: DarwinNotificationDetails(sound: tone.id),
+              iOS: DarwinNotificationDetails(
+                presentSound: soundEnabled,
+                sound: soundEnabled ? tone.id : null,
+              ),
             ),
             androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
             uiLocalNotificationDateInterpretation:
@@ -446,16 +574,23 @@ class NotificationService {
 
       const morningId = 900101;
       const eveningId = 900102;
+      final soundEnabled = await isNotificationSoundEnabled();
 
-      const details = NotificationDetails(
+      final details = NotificationDetails(
         android: AndroidNotificationDetails(
-          'daily-motivation',
-          'Daily Motivation',
+          soundEnabled ? 'daily-motivation' : 'daily_motivation_silent',
+          soundEnabled ? 'Daily Motivation' : 'Daily Motivation (Silent)',
           importance: Importance.defaultImportance,
           priority: Priority.defaultPriority,
-          sound: RawResourceAndroidNotificationSound('notify'),
+          playSound: soundEnabled,
+          sound: soundEnabled
+              ? const RawResourceAndroidNotificationSound('notify')
+              : null,
         ),
-        iOS: DarwinNotificationDetails(sound: 'notify.wav'),
+        iOS: DarwinNotificationDetails(
+          presentSound: soundEnabled,
+          sound: soundEnabled ? 'notify.wav' : null,
+        ),
       );
 
       await _plugin.zonedSchedule(
@@ -500,20 +635,29 @@ class NotificationService {
       final body = content.isNotEmpty
           ? (content.length > 120 ? content.substring(0, 120) : content)
           : 'Tap to read in News tab.';
+      final soundEnabled = await isNotificationSoundEnabled();
 
       await _plugin.show(
         _idFromKey('news_${newsItem['id'] ?? title}'),
         'New Announcement: $title',
         body,
-        const NotificationDetails(
+        NotificationDetails(
           android: AndroidNotificationDetails(
-            'news-updates',
-            'News & Announcements',
+            soundEnabled ? 'news-updates' : 'news_updates_silent',
+            soundEnabled
+                ? 'News & Announcements'
+                : 'News & Announcements (Silent)',
             importance: Importance.high,
             priority: Priority.high,
-            sound: RawResourceAndroidNotificationSound('notify'),
+            playSound: soundEnabled,
+            sound: soundEnabled
+                ? const RawResourceAndroidNotificationSound('notify')
+                : null,
           ),
-          iOS: DarwinNotificationDetails(sound: 'notify.wav'),
+          iOS: DarwinNotificationDetails(
+            presentSound: soundEnabled,
+            sound: soundEnabled ? 'notify.wav' : null,
+          ),
         ),
       );
     } catch (e) {
@@ -533,24 +677,84 @@ class NotificationService {
       final extra = notes.isNotEmpty
           ? ' ${notes.length > 110 ? notes.substring(0, 110) : notes}'
           : '';
+      final soundEnabled = await isNotificationSoundEnabled();
 
       await _plugin.show(
         _idFromKey('update_$latestVersion'),
         'New Study Planner Update Available!',
         'Version $latestVersion is out now.$extra',
-        const NotificationDetails(
+        NotificationDetails(
           android: AndroidNotificationDetails(
-            'news-updates',
-            'News & Announcements',
+            soundEnabled ? 'news-updates' : 'news_updates_silent',
+            soundEnabled
+                ? 'News & Announcements'
+                : 'News & Announcements (Silent)',
             importance: Importance.high,
             priority: Priority.high,
-            sound: RawResourceAndroidNotificationSound('notify'),
+            playSound: soundEnabled,
+            sound: soundEnabled
+                ? const RawResourceAndroidNotificationSound('notify')
+                : null,
           ),
-          iOS: DarwinNotificationDetails(sound: 'notify.wav'),
+          iOS: DarwinNotificationDetails(
+            presentSound: soundEnabled,
+            sound: soundEnabled ? 'notify.wav' : null,
+          ),
         ),
       );
     } catch (e) {
       debugPrint('App update notification error: $e');
+    }
+  }
+
+  static Future<void> sendFocusCompleteNotification({
+    required String modeLabel,
+    String? taskTitle,
+  }) async {
+    if (kIsWeb) return;
+    try {
+      final granted = await ensureNotificationSetup();
+      if (!granted) return;
+      final soundEnabled = await isNotificationSoundEnabled();
+      final toneId = await getSelectedNotificationTone();
+      final tone = getToneMeta(toneId);
+      final channelId = getChannelForTone(
+        'focus_alerts',
+        toneId,
+        soundEnabled: soundEnabled,
+      );
+      final body = taskTitle != null && taskTitle.isNotEmpty
+          ? '$modeLabel finished while working on "$taskTitle".'
+          : '$modeLabel finished. Great focus session!';
+
+      await _plugin.show(
+        900201,
+        'Focus Timer Complete',
+        body,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            channelId,
+            !soundEnabled
+                ? 'Focus Timer Alerts (Silent)'
+                : (tone.id == 'notify.wav'
+                    ? 'Focus Timer Alerts'
+                    : 'Focus Timer Alerts (${tone.label})'),
+            importance: Importance.high,
+            priority: Priority.high,
+            playSound: soundEnabled,
+            sound: soundEnabled
+                ? RawResourceAndroidNotificationSound(tone.rawName)
+                : null,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentSound: soundEnabled,
+            sound: soundEnabled ? tone.id : null,
+          ),
+        ),
+        payload: jsonEncode({'type': 'focus-complete'}),
+      );
+    } catch (e) {
+      debugPrint('Focus notification error: $e');
     }
   }
 }

@@ -1,7 +1,9 @@
 package com.roxyofficial.studyplan
 
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -11,11 +13,41 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
 import android.widget.RemoteViews
+import es.antonborri.home_widget.HomeWidgetPlugin
 import es.antonborri.home_widget.HomeWidgetProvider
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class TasksWidgetProvider : HomeWidgetProvider() {
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        WidgetRefreshScheduler.schedule(context)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        val action = intent.action
+        if (action == Intent.ACTION_DATE_CHANGED ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED ||
+            action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            try {
+                val mgr = AppWidgetManager.getInstance(context)
+                val ids = mgr.getAppWidgetIds(ComponentName(context, TasksWidgetProvider::class.java))
+                if (ids.isNotEmpty()) {
+                    onUpdate(context, mgr, ids, HomeWidgetPlugin.getData(context))
+                }
+                WidgetRefreshScheduler.schedule(context)
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     override fun onUpdate(
         context: Context,
@@ -23,6 +55,8 @@ class TasksWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
+        WidgetRefreshScheduler.schedule(context)
+
         val appearance = try {
             WidgetAppearanceHelper.load(widgetData)
         } catch (_: Exception) {
@@ -36,7 +70,9 @@ class TasksWidgetProvider : HomeWidgetProvider() {
             JSONObject()
         }
 
-        val dateLabel = json.optString("dateLabel", "Today")
+        val now = Date()
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+        val dateLabel = SimpleDateFormat("EEE, MMM d", Locale.US).format(now)
         val totalCount = json.optInt("totalCount", 0)
         val pendingCount = json.optInt("pendingCount", 0)
         val tasksArr = json.optJSONArray("tasks") ?: JSONArray()
@@ -69,10 +105,8 @@ class TasksWidgetProvider : HomeWidgetProvider() {
                 views.setOnClickPendingIntent(R.id.widget_tasks_root, launchIntent)
 
                 views.setImageViewResource(R.id.widget_bg_image, appearance.bgDrawableRes)
-                if (appearance.bgAlpha255 < 245) {
+                if (appearance.bgAlpha255 < 250) {
                     views.setInt(R.id.widget_bg_image, "setImageAlpha", appearance.bgAlpha255)
-                } else {
-                    views.setInt(R.id.widget_bg_image, "setImageAlpha", 255)
                 }
 
                 views.setTextColor(R.id.tasks_header_title, appearance.textPrimary)
@@ -110,7 +144,11 @@ class TasksWidgetProvider : HomeWidgetProvider() {
                             val taskId = task.optString("id", "")
                             val title = task.optString("title", "Untitled Task")
                             val completed = task.optBoolean("completed", false)
-                            val isOverdue = task.optBoolean("isOverdue", false)
+                            val deadline = task.optString("deadline", "")
+                            val isOverdue = !completed && (
+                                (deadline.isNotEmpty() && deadline < todayStr) ||
+                                task.optBoolean("isOverdue", false)
+                            )
                             val meta = task.optString("meta", "")
 
                             views.setViewVisibility(rowIds[i], View.VISIBLE)
@@ -182,7 +220,8 @@ class TasksWidgetProvider : HomeWidgetProvider() {
                     fallback.setViewVisibility(R.id.tasks_empty_box, View.VISIBLE)
                     fallback.setViewVisibility(R.id.tasks_list_container, View.GONE)
                     appWidgetManager.updateAppWidget(widgetId, fallback)
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
             }
         }
     }

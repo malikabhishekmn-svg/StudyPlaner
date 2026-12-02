@@ -440,25 +440,6 @@ class ProfileScreen extends StatelessWidget {
                   onTap: app.toggleThemeMode,
                   colors: colors,
                 ),
-                _ToggleMenuRow(
-                  icon: app.dailyMotivationEnabled
-                      ? MdiIcons.bellRingOutline
-                      : MdiIcons.bellOffOutline,
-                  title: 'Daily Motivational Reminders',
-                  desc: '8:00 AM & 6:00 PM study boost alerts',
-                  pillText: app.dailyMotivationEnabled ? 'ON' : 'OFF',
-                  pillBg: app.dailyMotivationEnabled
-                      ? colors.greenBg
-                      : colors.redBg,
-                  pillBorder: app.dailyMotivationEnabled
-                      ? colors.greenBorder
-                      : colors.redBorder,
-                  pillColor: app.dailyMotivationEnabled
-                      ? colors.greenSoft
-                      : colors.redSoft,
-                  onTap: app.toggleDailyMotivation,
-                  colors: colors,
-                ),
                 _ActionMenuRow(
                   icon: MdiIcons.musicNoteOutline,
                   title: 'Notification Sound',
