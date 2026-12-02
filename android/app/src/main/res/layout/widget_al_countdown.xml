@@ -32,12 +32,15 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/widget_badge_meta"
-                android:fontFamily="@font/outfit_bold"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="3dp"
+                android:fontFamily="sans-serif-medium"
+                android:paddingLeft="8dp"
+                android:paddingTop="3dp"
+                android:paddingRight="8dp"
+                android:paddingBottom="3dp"
                 android:text="G.C.E. A/L COUNTDOWN"
                 android:textColor="#60A5FA"
-                android:textSize="9.5sp" />
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -50,18 +53,14 @@
                     android:id="@+id/countdown_primary"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:autoSizeMaxTextSize="34sp"
-                    android:autoSizeMinTextSize="20sp"
-                    android:autoSizeStepGranularity="1sp"
-                    android:autoSizeTextType="uniform"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_extrabold"
+                    android:fontFamily="sans-serif-condensed"
                     android:includeFontPadding="false"
-                    android:letterSpacing="-0.03"
                     android:maxLines="1"
                     android:text="Set Exam Date"
                     android:textColor="#FAFAFA"
-                    android:textSize="32sp" />
+                    android:textSize="30sp"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/countdown_secondary"
@@ -69,11 +68,11 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_medium"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:text="Tap to configure G.C.E. A/L date"
                     android:textColor="#9CA3AF"
-                    android:textSize="12.5sp" />
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -83,8 +82,10 @@
                 android:background="@drawable/widget_badge_pill"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="4dp">
+                android:paddingLeft="9dp"
+                android:paddingTop="4dp"
+                android:paddingRight="9dp"
+                android:paddingBottom="4dp">
 
                 <ImageView
                     android:id="@+id/countdown_tree_dot"
@@ -97,17 +98,20 @@
                     android:id="@+id/countdown_tree_label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="@font/outfit_bold"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:ellipsize="end"
                     android:text="Study Tree • 50% (Sapling)"
                     android:textColor="#E4E4E7"
-                    android:textSize="10.5sp" />
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 
         <!-- Right Mini Study Tree Card -->
         <LinearLayout
             android:id="@+id/countdown_tree_card"
-            android:layout_width="102dp"
+            android:layout_width="100dp"
             android:layout_height="match_parent"
             android:background="@drawable/widget_card_bg"
             android:gravity="center"
@@ -115,8 +119,8 @@
 
             <ImageView
                 android:id="@+id/countdown_tree_image"
-                android:layout_width="86dp"
-                android:layout_height="86dp"
+                android:layout_width="84dp"
+                android:layout_height="84dp"
                 android:contentDescription="Study Tree"
                 android:scaleType="fitCenter"
                 android:src="@drawable/tree_stage_3" />

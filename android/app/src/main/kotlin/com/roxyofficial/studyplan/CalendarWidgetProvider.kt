@@ -8,8 +8,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.widget.RemoteViews
-import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,42 +25,68 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences
     ) {
-        val raw = widgetData.getString("widget_calendar_json", null)
+        val appearance = try {
+            WidgetAppearanceHelper.load(widgetData)
+        } catch (_: Exception) {
+            WidgetAppearanceHelper.load(null)
+        }
+
         val json = try {
+            val raw = widgetData.getString("widget_calendar_json", null)
             if (!raw.isNullOrEmpty()) JSONObject(raw) else buildFallbackCalendar()
         } catch (_: Exception) {
             buildFallbackCalendar()
         }
 
-        val appearance = WidgetAppearanceHelper.load(widgetData)
         val monthTitle = json.optString("monthTitle", "Calendar")
         val todayDayLabel = json.optString("todayDayLabel", "Today")
         val weeksArr = json.optJSONArray("weeks") ?: JSONArray()
 
-        val gridBitmap = drawCalendarBitmap(context, weeksArr, appearance)
+        val gridBitmap = try {
+            drawCalendarBitmap(weeksArr, appearance)
+        } catch (_: Exception) {
+            null
+        }
         val weekdayIds = intArrayOf(
             R.id.cal_w_0, R.id.cal_w_1, R.id.cal_w_2,
             R.id.cal_w_3, R.id.cal_w_4, R.id.cal_w_5, R.id.cal_w_6
         )
 
+        val launchIntent = WidgetAppearanceHelper.buildLaunchPendingIntent(context)
+
         appWidgetIds.forEach { widgetId ->
-            val views = RemoteViews(context.packageName, R.layout.widget_calendar)
-            val launchIntent = HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java)
-            views.setOnClickPendingIntent(R.id.widget_calendar_root, launchIntent)
+            try {
+                val views = RemoteViews(context.packageName, R.layout.widget_calendar)
+                views.setOnClickPendingIntent(R.id.widget_calendar_root, launchIntent)
 
-            views.setImageViewResource(R.id.widget_bg_image, appearance.bgDrawableRes)
-            views.setInt(R.id.widget_bg_image, "setImageAlpha", appearance.bgAlpha255)
-            views.setInt(R.id.calendar_grid_card, "setBackgroundResource", appearance.cardDrawableRes)
+                views.setImageViewResource(R.id.widget_bg_image, appearance.bgDrawableRes)
+                if (appearance.bgAlpha255 < 245) {
+                    views.setInt(R.id.widget_bg_image, "setImageAlpha", appearance.bgAlpha255)
+                } else {
+                    views.setInt(R.id.widget_bg_image, "setImageAlpha", 255)
+                }
+                views.setInt(R.id.calendar_grid_card, "setBackgroundResource", appearance.cardDrawableRes)
 
-            views.setTextViewText(R.id.calendar_month_title, monthTitle)
-            views.setTextColor(R.id.calendar_month_title, appearance.textPrimary)
-            views.setTextViewText(R.id.calendar_today_pill, todayDayLabel)
-            for (wid in weekdayIds) {
-                views.setTextColor(wid, appearance.textMuted)
+                views.setTextViewText(R.id.calendar_month_title, monthTitle)
+                views.setTextColor(R.id.calendar_month_title, appearance.textPrimary)
+                views.setTextViewText(R.id.calendar_today_pill, todayDayLabel)
+                for (wid in weekdayIds) {
+                    views.setTextColor(wid, appearance.textMuted)
+                }
+                if (gridBitmap != null) {
+                    views.setImageViewBitmap(R.id.calendar_grid_image, gridBitmap)
+                }
+
+                appWidgetManager.updateAppWidget(widgetId, views)
+            } catch (_: Exception) {
+                try {
+                    val fallback = RemoteViews(context.packageName, R.layout.widget_calendar)
+                    fallback.setOnClickPendingIntent(R.id.widget_calendar_root, launchIntent)
+                    fallback.setTextViewText(R.id.calendar_month_title, "Calendar")
+                    fallback.setTextViewText(R.id.calendar_today_pill, "Today")
+                    appWidgetManager.updateAppWidget(widgetId, fallback)
+                } catch (_: Exception) {}
             }
-            views.setImageViewBitmap(R.id.calendar_grid_image, gridBitmap)
-
-            appWidgetManager.updateAppWidget(widgetId, views)
         }
     }
 
@@ -118,25 +144,24 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
     }
 
     private fun drawCalendarBitmap(
-        context: Context,
         weeksArr: JSONArray,
         appearance: WidgetAppearanceConfig
     ): Bitmap {
-        val width = 630
+        val width = 420
         val numWeeks = maxOf(1, weeksArr.length())
-        val height = 420
+        val height = 280
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
         val colW = width / 7f
         val rowH = height / numWeeks.toFloat()
 
-        val boldTypeface = WidgetAppearanceHelper.loadOutfitTypeface(context, "Bold")
-        val regularTypeface = WidgetAppearanceHelper.loadOutfitTypeface(context, "Regular")
+        val boldTypeface = Typeface.create("sans-serif", Typeface.BOLD)
+        val regularTypeface = Typeface.create("sans-serif", Typeface.NORMAL)
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            textSize = 24f
+            textSize = 16f
         }
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -159,24 +184,24 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
                 if (otherMonth) {
                     textPaint.color = otherMonthColor
                     textPaint.typeface = regularTypeface
-                    textPaint.textSize = 21f
-                    canvas.drawText(if (day > 0) day.toString() else "", cx, cy + 7f, textPaint)
+                    textPaint.textSize = 14f
+                    canvas.drawText(if (day > 0) day.toString() else "", cx, cy + 5f, textPaint)
                 } else {
                     if (isToday) {
                         bgPaint.color = appearance.accentColor
                         val rect = RectF(
-                            c * colW + 4f,
-                            w * rowH + 4f,
-                            (c + 1) * colW - 4f,
-                            (w + 1) * rowH - 4f
+                            c * colW + 3f,
+                            w * rowH + 3f,
+                            (c + 1) * colW - 3f,
+                            (w + 1) * rowH - 3f
                         )
-                        canvas.drawRoundRect(rect, 16f, 16f, bgPaint)
+                        canvas.drawRoundRect(rect, 11f, 11f, bgPaint)
                     }
 
                     textPaint.color = if (isToday) Color.WHITE else dayColor
                     textPaint.typeface = if (isToday) boldTypeface else regularTypeface
-                    textPaint.textSize = 24f
-                    val textY = if (dotColorStr.isNotEmpty()) cy + 3f else cy + 8f
+                    textPaint.textSize = 16f
+                    val textY = if (dotColorStr.isNotEmpty()) cy + 2f else cy + 5f
                     canvas.drawText(day.toString(), cx, textY, textPaint)
 
                     if (dotColorStr.isNotEmpty()) {
@@ -189,7 +214,7 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
                                 Color.parseColor("#F59E0B")
                             }
                         }
-                        canvas.drawCircle(cx, cy + 20f, 5f, dotPaint)
+                        canvas.drawCircle(cx, cy + 13.5f, 3.5f, dotPaint)
                     }
                 }
             }

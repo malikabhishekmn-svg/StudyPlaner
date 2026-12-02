@@ -36,16 +36,17 @@
                     android:id="@+id/tasks_header_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="@font/outfit_bold"
+                    android:fontFamily="sans-serif"
                     android:text="Study Tasks"
                     android:textColor="#FAFAFA"
-                    android:textSize="15.5sp" />
+                    android:textSize="15.5sp"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tasks_date_label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="@font/outfit_semibold"
+                    android:fontFamily="sans-serif-medium"
                     android:text="Today"
                     android:textColor="#9CA3AF"
                     android:textSize="11.5sp" />
@@ -57,27 +58,33 @@
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp"
                 android:background="@drawable/widget_badge_pill"
-                android:fontFamily="@font/outfit_bold"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="4dp"
+                android:fontFamily="sans-serif-medium"
+                android:paddingLeft="8dp"
+                android:paddingTop="4dp"
+                android:paddingRight="8dp"
+                android:paddingBottom="4dp"
                 android:text="0 Total"
                 android:textColor="#D4D4D8"
-                android:textSize="10sp" />
+                android:textSize="10sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tasks_pending_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/widget_badge_green"
-                android:fontFamily="@font/outfit_bold"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="4dp"
+                android:fontFamily="sans-serif-medium"
+                android:paddingLeft="9dp"
+                android:paddingTop="4dp"
+                android:paddingRight="9dp"
+                android:paddingBottom="4dp"
                 android:text="All Done"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textSize="10sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Empty State (compact top-aligned box, does not stretch awkwardly) -->
+        <!-- Empty State -->
         <LinearLayout
             android:id="@+id/tasks_empty_box"
             android:layout_width="match_parent"
@@ -93,17 +100,18 @@
                 android:id="@+id/tasks_empty_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="@font/outfit_bold"
+                android:fontFamily="sans-serif"
                 android:text="All caught up"
                 android:textColor="#FAFAFA"
-                android:textSize="14sp" />
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tasks_empty_subtitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:fontFamily="@font/outfit_medium"
+                android:fontFamily="sans-serif"
                 android:text="Tap to add a new study task"
                 android:textColor="#9CA3AF"
                 android:textSize="11.5sp" />
@@ -128,7 +136,8 @@
                 android:background="@drawable/widget_card_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:visibility="gone">
 
                 <ImageView
@@ -145,7 +154,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_semibold"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:textColor="#FAFAFA"
                     android:textSize="13sp" />
@@ -156,11 +165,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/widget_badge_meta"
-                    android:fontFamily="@font/outfit_bold"
-                    android:paddingHorizontal="7dp"
-                    android:paddingVertical="3dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:paddingLeft="7dp"
+                    android:paddingTop="3dp"
+                    android:paddingRight="7dp"
+                    android:paddingBottom="3dp"
                     android:textColor="#93C5FD"
                     android:textSize="10sp"
+                    android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -173,7 +185,8 @@
                 android:background="@drawable/widget_card_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:visibility="gone">
 
                 <ImageView
@@ -190,7 +203,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_semibold"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:textColor="#FAFAFA"
                     android:textSize="13sp" />
@@ -201,11 +214,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/widget_badge_meta"
-                    android:fontFamily="@font/outfit_bold"
-                    android:paddingHorizontal="7dp"
-                    android:paddingVertical="3dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:paddingLeft="7dp"
+                    android:paddingTop="3dp"
+                    android:paddingRight="7dp"
+                    android:paddingBottom="3dp"
                     android:textColor="#93C5FD"
                     android:textSize="10sp"
+                    android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -218,7 +234,8 @@
                 android:background="@drawable/widget_card_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:visibility="gone">
 
                 <ImageView
@@ -235,7 +252,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_semibold"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:textColor="#FAFAFA"
                     android:textSize="13sp" />
@@ -246,11 +263,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/widget_badge_meta"
-                    android:fontFamily="@font/outfit_bold"
-                    android:paddingHorizontal="7dp"
-                    android:paddingVertical="3dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:paddingLeft="7dp"
+                    android:paddingTop="3dp"
+                    android:paddingRight="7dp"
+                    android:paddingBottom="3dp"
                     android:textColor="#93C5FD"
                     android:textSize="10sp"
+                    android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -263,7 +283,8 @@
                 android:background="@drawable/widget_card_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:visibility="gone">
 
                 <ImageView
@@ -280,7 +301,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_semibold"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:textColor="#FAFAFA"
                     android:textSize="13sp" />
@@ -291,11 +312,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/widget_badge_meta"
-                    android:fontFamily="@font/outfit_bold"
-                    android:paddingHorizontal="7dp"
-                    android:paddingVertical="3dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:paddingLeft="7dp"
+                    android:paddingTop="3dp"
+                    android:paddingRight="7dp"
+                    android:paddingBottom="3dp"
                     android:textColor="#93C5FD"
                     android:textSize="10sp"
+                    android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -308,7 +332,8 @@
                 android:background="@drawable/widget_card_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:visibility="gone">
 
                 <ImageView
@@ -325,7 +350,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_semibold"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:textColor="#FAFAFA"
                     android:textSize="13sp" />
@@ -336,11 +361,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/widget_badge_meta"
-                    android:fontFamily="@font/outfit_bold"
-                    android:paddingHorizontal="7dp"
-                    android:paddingVertical="3dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:paddingLeft="7dp"
+                    android:paddingTop="3dp"
+                    android:paddingRight="7dp"
+                    android:paddingBottom="3dp"
                     android:textColor="#93C5FD"
                     android:textSize="10sp"
+                    android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -353,7 +381,8 @@
                 android:background="@drawable/widget_card_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:visibility="gone">
 
                 <ImageView
@@ -370,7 +399,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_semibold"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:textColor="#FAFAFA"
                     android:textSize="13sp" />
@@ -381,11 +410,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/widget_badge_meta"
-                    android:fontFamily="@font/outfit_bold"
-                    android:paddingHorizontal="7dp"
-                    android:paddingVertical="3dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:paddingLeft="7dp"
+                    android:paddingTop="3dp"
+                    android:paddingRight="7dp"
+                    android:paddingBottom="3dp"
                     android:textColor="#93C5FD"
                     android:textSize="10sp"
+                    android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -398,7 +430,8 @@
                 android:background="@drawable/widget_card_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:visibility="gone">
 
                 <ImageView
@@ -415,7 +448,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_semibold"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:textColor="#FAFAFA"
                     android:textSize="13sp" />
@@ -426,11 +459,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/widget_badge_meta"
-                    android:fontFamily="@font/outfit_bold"
-                    android:paddingHorizontal="7dp"
-                    android:paddingVertical="3dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:paddingLeft="7dp"
+                    android:paddingTop="3dp"
+                    android:paddingRight="7dp"
+                    android:paddingBottom="3dp"
                     android:textColor="#93C5FD"
                     android:textSize="10sp"
+                    android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -442,7 +478,8 @@
                 android:background="@drawable/widget_card_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:visibility="gone">
 
                 <ImageView
@@ -459,7 +496,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:ellipsize="end"
-                    android:fontFamily="@font/outfit_semibold"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:textColor="#FAFAFA"
                     android:textSize="13sp" />
@@ -470,11 +507,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/widget_badge_meta"
-                    android:fontFamily="@font/outfit_bold"
-                    android:paddingHorizontal="7dp"
-                    android:paddingVertical="3dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:paddingLeft="7dp"
+                    android:paddingTop="3dp"
+                    android:paddingRight="7dp"
+                    android:paddingBottom="3dp"
                     android:textColor="#93C5FD"
                     android:textSize="10sp"
+                    android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
         </LinearLayout>

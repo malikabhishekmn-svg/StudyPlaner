@@ -1,9 +1,14 @@
 package com.roxyofficial.studyplan
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Color
-import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import es.antonborri.home_widget.HomeWidgetBackgroundReceiver
+import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import org.json.JSONObject
 
 data class WidgetAppearanceConfig(
@@ -26,8 +31,12 @@ data class WidgetAppearanceConfig(
 
 object WidgetAppearanceHelper {
 
-    fun load(widgetData: SharedPreferences): WidgetAppearanceConfig {
-        val raw = widgetData.getString("widget_appearance_json", null)
+    fun load(widgetData: SharedPreferences?): WidgetAppearanceConfig {
+        val raw = try {
+            widgetData?.getString("widget_appearance_json", null)
+        } catch (_: Exception) {
+            null
+        }
         val json = try {
             if (!raw.isNullOrEmpty()) JSONObject(raw) else JSONObject()
         } catch (_: Exception) {
@@ -98,11 +107,33 @@ object WidgetAppearanceHelper {
         )
     }
 
-    fun loadOutfitTypeface(context: Context, weight: String = "Bold"): Typeface {
-        return try {
-            Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Outfit-$weight.ttf")
-        } catch (_: Exception) {
-            if (weight == "Bold" || weight == "ExtraBold") Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    fun buildLaunchPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = HomeWidgetLaunchIntent.HOME_WIDGET_LAUNCH_ACTION
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        return PendingIntent.getActivity(context, 0, intent, piFlags)
+    }
+
+    fun buildBackgroundToggleIntent(
+        context: Context,
+        taskId: String,
+        requestCode: Int
+    ): PendingIntent {
+        val intent = Intent(context, HomeWidgetBackgroundReceiver::class.java).apply {
+            action = "es.antonborri.home_widget.action.BACKGROUND"
+            data = Uri.parse("studyplan://toggle_task?taskId=$taskId")
+        }
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        return PendingIntent.getBroadcast(context, requestCode, intent, piFlags)
     }
 }

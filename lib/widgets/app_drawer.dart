@@ -89,7 +89,7 @@ class AppDrawer extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              'v2.1.0',
+                              'v2.1.1',
                               style: TextStyle(
                                 color: colors.textMuted,
                                 fontSize: 11,
