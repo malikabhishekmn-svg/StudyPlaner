@@ -231,9 +231,35 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _init() async {
     await WidgetService.initialize();
     await _loadPersistedPreferences();
+    await _loadCachedStudyDataForStartup();
+    _syncWidgetsNow();
     _listenConnectivity();
     _listenVersionCheck();
     _listenAuthState();
+  }
+
+  Future<void> _loadCachedStudyDataForStartup() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedTasksRaw = prefs.getString(StorageKeys.tasksCache);
+      final cachedStatsRaw = prefs.getString(StorageKeys.statsCache);
+      if (cachedTasksRaw != null && cachedTasksRaw.isNotEmpty) {
+        final parsed = jsonDecode(cachedTasksRaw);
+        if (parsed is List && allTasks.isEmpty) {
+          allTasks = parsed.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        }
+      }
+      if (cachedStatsRaw != null && cachedStatsRaw.isNotEmpty) {
+        final st = Map<String, dynamic>.from(jsonDecode(cachedStatsRaw) as Map);
+        if (userStats.isEmpty) {
+          userStats = st;
+          totalEarnedPoints = (st['totalPoints'] as num?)?.toInt() ?? 0;
+          unlockedAchievements = ((st['unlockedAchievements'] as List?) ?? [])
+              .map((e) => e.toString())
+              .toList();
+        }
+      }
+    } catch (_) {}
   }
 
   @override
@@ -253,6 +279,8 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _onAppResumed();
+    } else if (state == AppLifecycleState.paused) {
+      _syncWidgetsNow();
     }
   }
 
@@ -305,7 +333,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _syncWidgetsNow() {
-    WidgetService.syncAllWidgets(
+    unawaited(_syncWidgetsAsync());
+  }
+
+  Future<void> _syncWidgetsAsync() {
+    return WidgetService.syncAllWidgets(
       allTasks,
       examDate: examDate,
       examDisplayMode: examDisplayMode,
@@ -316,6 +348,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       widgetOpacity: widgetOpacity,
       widgetAccent: widgetAccent,
       widgetStyle: widgetStyle,
+      appThemeMode: themeMode,
     );
   }
 
@@ -435,7 +468,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _listenVersionCheck() async {
-    String currentVersion = '2.1.3';
+    String currentVersion = '2.1.4';
     try {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) {
@@ -1176,6 +1209,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       widgetOpacity: widgetOpacity,
       widgetAccent: widgetAccent,
       widgetStyle: widgetStyle,
+      appThemeMode: themeMode,
     );
 
     if (showSuccessToast) {
@@ -1195,6 +1229,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       widgetOpacity: widgetOpacity,
       widgetAccent: widgetAccent,
       widgetStyle: widgetStyle,
+      appThemeMode: themeMode,
     );
     showToast('All home screen widgets refreshed!', type: 'success');
   }
@@ -1466,8 +1501,14 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     try {
       final ref = await _db.collection('tasks').add(payload);
-      await NotificationService.scheduleTaskReminders({'id': ref.id, ...payload});
-      _syncWidgetsNow();
+      final addedTask = <String, dynamic>{'id': ref.id, ...payload};
+      if (!allTasks.any((t) => t['id'] == ref.id)) {
+        allTasks = [addedTask, ...allTasks];
+        await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+        notifyListeners();
+      }
+      await NotificationService.scheduleTaskReminders(addedTask);
+      await _syncWidgetsAsync();
       showToast('Task added to your study plan!', type: 'task-added');
       return true;
     } catch (err) {
@@ -1530,6 +1571,12 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     try {
       await _db.collection('tasks').doc(taskId).update(patch);
+      allTasks = allTasks
+          .map((t) => t['id'] == taskId ? {...t, ...patch} : t)
+          .toList();
+      await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+      notifyListeners();
+      await _syncWidgetsAsync();
       if (existing != null) {
         await NotificationService.scheduleTaskReminders({...existing, ...patch});
       }
@@ -1569,6 +1616,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
 
           try {
             await _db.collection('tasks').doc(taskId).delete();
+            allTasks = allTasks.where((t) => t['id'] != taskId).toList();
+            await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+            notifyListeners();
+            await _syncWidgetsAsync();
             showToast('Task deleted from your study plan.', type: 'task-deleted');
           } catch (err) {
             if (_isNetworkFailure(err)) {
@@ -1707,6 +1758,24 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         }
 
         try {
+          allTasks = allTasks
+              .map((t) => t['id'] == taskId ? {...t, ...taskPatch} : t)
+              .toList();
+          if (statsNow['totalPoints'] != null) {
+            userStats = {
+              ...statsNow,
+              'totalPoints': newPoints,
+              'completedTasks': newCompleted,
+              'unlockedAchievements': validAchievements,
+            };
+            totalEarnedPoints = newPoints;
+            unlockedAchievements = validAchievements;
+            await _saveJsonPref(StorageKeys.statsCache, userStats);
+          }
+          await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+          notifyListeners();
+          await _syncWidgetsAsync();
+
           await _db.collection('tasks').doc(taskId).update(taskPatch);
           if (statsNow['totalPoints'] != null) {
             await _db.collection('userStats').doc(current.uid).set(
@@ -1804,9 +1873,29 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         }
 
         try {
+          final newTotal = ((statsNow['totalPoints'] as num?)?.toInt() ?? 0) + res.totalAddedPoints;
+          final newComp = ((statsNow['completedTasks'] as num?)?.toInt() ?? 0) + 1;
+          allTasks = allTasks
+              .map((t) => t['id'] == taskId ? {...t, ...taskPatch} : t)
+              .toList();
+          userStats = {
+            ...statsNow,
+            'totalPoints': newTotal,
+            'completedTasks': newComp,
+            'currentStreak': res.newStreak,
+            'bestStreak': res.newBest,
+            'lastCompletedDate': res.today,
+            'unlockedAchievements': res.currentUnlocked,
+            'lastStudyActivityAt': completedAt,
+            'treeHealth': nextTreeHealth,
+          };
+          totalEarnedPoints = newTotal;
+          unlockedAchievements = res.currentUnlocked;
           await applyTreeBoostLocal();
+          await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+          await _saveJsonPref(StorageKeys.statsCache, userStats);
           notifyListeners();
-          _syncWidgetsNow();
+          await _syncWidgetsAsync();
           await _db.collection('tasks').doc(taskId).update(taskPatch);
           await _db.collection('userStats').doc(current.uid).set(
             {
@@ -1886,6 +1975,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
               }
             }
             await batch.commit();
+            final ids = list.map((t) => t['id']).toSet();
+            allTasks = allTasks.where((t) => !ids.contains(t['id'])).toList();
+            await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+            notifyListeners();
+            await _syncWidgetsAsync();
             showToast('Cleared ${list.length} completed tasks.', type: 'task-deleted');
           } catch (err) {
             if (_isNetworkFailure(err)) {
@@ -2477,7 +2571,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.1.3',
+      'appVersion': '2.1.4',
       'updatedAt': nowIso,
     };
 

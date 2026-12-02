@@ -72,8 +72,16 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
             JSONObject()
         }
 
-        val taskDatesObj = json.optJSONObject("taskDates") ?: JSONObject()
-        val examDateStr = json.optString("examDateStr", "")
+        val taskDatesObj = json.optJSONObject("taskDates") ?: try {
+            val rawDates = widgetData.getString("widget_task_dates_json", null)
+            if (!rawDates.isNullOrEmpty()) JSONObject(rawDates) else JSONObject()
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val examDateStr = json.optString("examDateStr", "").let { raw ->
+            if (raw.isNotEmpty()) raw
+            else (widgetData.getString("widget_exam_date_iso", "") ?: "").take(10)
+        }
 
         val cal = Calendar.getInstance()
         val year = cal.get(Calendar.YEAR)

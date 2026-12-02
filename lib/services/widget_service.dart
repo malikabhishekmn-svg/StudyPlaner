@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -30,6 +31,15 @@ Future<void> widgetBackgroundCallback(Uri? uri) async {
 
 class WidgetService {
   static bool _registered = false;
+  static const MethodChannel _nativeWidgetChannel =
+      MethodChannel('com.roxyofficial.studyplan/widgets');
+
+  static const String _tasksProviderQualified =
+      'com.roxyofficial.studyplan.TasksWidgetProvider';
+  static const String _countdownProviderQualified =
+      'com.roxyofficial.studyplan.ALCountdownWidgetProvider';
+  static const String _calendarProviderQualified =
+      'com.roxyofficial.studyplan.CalendarWidgetProvider';
 
   static Future<void> initialize() async {
     if (kIsWeb || _registered) return;
@@ -184,11 +194,15 @@ class WidgetService {
     }
     calendar['examDateStr'] = examDateStr;
 
+    final completedCount = math.max(0, allTasks.length - pending.length);
+
     return {
       'tasks': mappedTasks,
       'dateLabel': dateLabel,
       'totalCount': allTasks.length,
+      'completedCount': completedCount,
       'pendingCount': pending.length,
+      'taskDates': calendar['taskDates'],
       'countdown': {
         'primaryText': countdown.primaryText,
         'secondaryText': countdown.secondaryText,
@@ -215,6 +229,7 @@ class WidgetService {
     int? widgetOpacity,
     String? widgetAccent,
     String? widgetStyle,
+    String? appThemeMode,
   }) async {
     final payload = buildWidgetPayload(
       allTasks,
@@ -226,21 +241,26 @@ class WidgetService {
     );
 
     Map<String, dynamic> appearance = {
-      'theme': widgetTheme ?? 'amoled',
+      'theme': widgetTheme ?? (appThemeMode == 'light' ? 'light' : 'amoled'),
       'opacity': widgetOpacity ?? 96,
       'accent': widgetAccent ?? 'blue',
       'style': widgetStyle ?? 'modern',
     };
 
+    String resolvedThemeMode = appThemeMode == 'light' ? 'light' : 'dark';
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(widgetTasksSnapshotKey, jsonEncode(payload));
+      if (appThemeMode == null) {
+        resolvedThemeMode =
+            prefs.getString('studyPlannerThemeMode') == 'light' ? 'light' : 'dark';
+      }
       if (widgetTheme == null || widgetOpacity == null || widgetAccent == null || widgetStyle == null) {
         final rawApp = prefs.getString(widgetAppearanceKey);
         if (rawApp != null && rawApp.isNotEmpty) {
           final parsed = Map<String, dynamic>.from(jsonDecode(rawApp) as Map);
           appearance = {
-            'theme': widgetTheme ?? parsed['theme']?.toString() ?? 'amoled',
+            'theme': widgetTheme ?? parsed['theme']?.toString() ?? (resolvedThemeMode == 'light' ? 'light' : 'amoled'),
             'opacity': widgetOpacity ?? (parsed['opacity'] as num?)?.toInt() ?? 96,
             'accent': widgetAccent ?? parsed['accent']?.toString() ?? 'blue',
             'style': widgetStyle ?? parsed['style']?.toString() ?? 'modern',
@@ -252,37 +272,77 @@ class WidgetService {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
 
     try {
-      await HomeWidget.saveWidgetData<String>(
-        'widget_payload',
-        jsonEncode(payload),
-      );
-      await HomeWidget.saveWidgetData<String>(
-        'widget_appearance_json',
-        jsonEncode(appearance),
-      );
-      await HomeWidget.saveWidgetData<String>(
-        'widget_tasks_json',
-        jsonEncode({
-          'tasks': payload['tasks'],
-          'dateLabel': payload['dateLabel'],
-          'totalCount': payload['totalCount'],
-          'pendingCount': payload['pendingCount'],
-        }),
-      );
-      await HomeWidget.saveWidgetData<String>(
-        'widget_countdown_json',
-        jsonEncode(payload['countdown']),
-      );
-      await HomeWidget.saveWidgetData<String>(
-        'widget_calendar_json',
-        jsonEncode(payload['calendar']),
-      );
+      final countdownMap = Map<String, dynamic>.from(payload['countdown'] as Map);
+      await Future.wait([
+        HomeWidget.saveWidgetData<int>(
+          'widget_total_tasks_count',
+          (payload['totalCount'] as num).toInt(),
+        ),
+        HomeWidget.saveWidgetData<int>(
+          'widget_completed_tasks_count',
+          (payload['completedCount'] as num).toInt(),
+        ),
+        HomeWidget.saveWidgetData<int>(
+          'widget_pending_tasks_count',
+          (payload['pendingCount'] as num).toInt(),
+        ),
+        HomeWidget.saveWidgetData<String>(
+          'widget_task_dates_json',
+          jsonEncode(payload['taskDates'] ?? <String, String>{}),
+        ),
+        HomeWidget.saveWidgetData<String>(
+          'widget_exam_date_iso',
+          examDate ?? '',
+        ),
+        HomeWidget.saveWidgetData<int>(
+          'widget_tree_health',
+          (countdownMap['treeHealth'] as num).toInt(),
+        ),
+        HomeWidget.saveWidgetData<int>(
+          'widget_tree_stage',
+          (countdownMap['treeStage'] as num).toInt(),
+        ),
+        HomeWidget.saveWidgetData<String>(
+          'widget_theme_mode',
+          resolvedThemeMode,
+        ),
+        HomeWidget.saveWidgetData<String>(
+          'widget_payload',
+          jsonEncode(payload),
+        ),
+        HomeWidget.saveWidgetData<String>(
+          'widget_appearance_json',
+          jsonEncode(appearance),
+        ),
+        HomeWidget.saveWidgetData<String>(
+          'widget_tasks_json',
+          jsonEncode({
+            'tasks': payload['tasks'],
+            'dateLabel': payload['dateLabel'],
+            'totalCount': payload['totalCount'],
+            'completedCount': payload['completedCount'],
+            'pendingCount': payload['pendingCount'],
+          }),
+        ),
+        HomeWidget.saveWidgetData<String>(
+          'widget_countdown_json',
+          jsonEncode(countdownMap),
+        ),
+        HomeWidget.saveWidgetData<String>(
+          'widget_calendar_json',
+          jsonEncode(payload['calendar']),
+        ),
+      ]);
 
       await Future.wait([
-        HomeWidget.updateWidget(androidName: 'TasksWidgetProvider'),
-        HomeWidget.updateWidget(androidName: 'ALCountdownWidgetProvider'),
-        HomeWidget.updateWidget(androidName: 'CalendarWidgetProvider'),
+        HomeWidget.updateWidget(qualifiedAndroidName: _tasksProviderQualified),
+        HomeWidget.updateWidget(qualifiedAndroidName: _countdownProviderQualified),
+        HomeWidget.updateWidget(qualifiedAndroidName: _calendarProviderQualified),
       ]);
+
+      try {
+        await _nativeWidgetChannel.invokeMethod<bool>('refreshAllWidgets');
+      } catch (_) {}
     } catch (e) {
       debugPrint('Widget sync error: $e');
     }

@@ -43,7 +43,15 @@ object WidgetAppearanceHelper {
             JSONObject()
         }
 
-        val theme = json.optString("theme", "amoled")
+        val fallbackTheme = try {
+            val mode = widgetData?.getString("widget_theme_mode", null)
+            if (mode == "light") "light" else "amoled"
+        } catch (_: Exception) {
+            "amoled"
+        }
+        val theme = json.optString("theme", fallbackTheme).let {
+            if (it.isNullOrEmpty()) fallbackTheme else it
+        }
         val opacity = json.optInt("opacity", 96).coerceIn(35, 100)
         val accent = json.optString("accent", "blue")
         val style = json.optString("style", "modern")

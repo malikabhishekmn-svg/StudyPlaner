@@ -73,8 +73,14 @@ class TasksWidgetProvider : HomeWidgetProvider() {
         val now = Date()
         val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
         val dateLabel = SimpleDateFormat("EEE, MMM d", Locale.US).format(now)
-        val totalCount = json.optInt("totalCount", 0)
-        val pendingCount = json.optInt("pendingCount", 0)
+        val totalCount = json.optInt(
+            "totalCount",
+            widgetData.getInt("widget_total_tasks_count", 0)
+        )
+        val pendingCount = json.optInt(
+            "pendingCount",
+            widgetData.getInt("widget_pending_tasks_count", 0)
+        )
         val tasksArr = json.optJSONArray("tasks") ?: JSONArray()
 
         val rowIds = intArrayOf(

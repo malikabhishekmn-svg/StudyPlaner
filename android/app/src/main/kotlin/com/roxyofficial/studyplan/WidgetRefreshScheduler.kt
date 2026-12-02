@@ -29,7 +29,7 @@ object WidgetRefreshScheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT
             }
 
-            // 1. Periodic 15-minute refresh (inexact repeating, battery-friendly, no special permission)
+            // 1. Periodic 15-minute refresh (battery-friendly, no special permission required)
             val periodicIntent = Intent(appCtx, WidgetRefreshReceiver::class.java).apply {
                 action = ACTION_PERIODIC_REFRESH
             }
@@ -63,26 +63,57 @@ object WidgetRefreshScheduler {
         }
     }
 
+    private fun broadcastAndRefresh(
+        appCtx: Context,
+        mgr: AppWidgetManager,
+        cls: Class<out es.antonborri.home_widget.HomeWidgetProvider>,
+        provider: es.antonborri.home_widget.HomeWidgetProvider,
+        prefs: android.content.SharedPreferences,
+    ) {
+        try {
+            val ids = mgr.getAppWidgetIds(ComponentName(appCtx, cls))
+            if (ids.isEmpty()) return
+
+            // Direct immediate update from HomeWidgetPreferences
+            provider.onUpdate(appCtx, mgr, ids, prefs)
+
+            // Explicit ACTION_APPWIDGET_UPDATE broadcast so MIUI / Android launchers invalidate cache
+            val updateIntent = Intent(appCtx, cls).apply {
+                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+            }
+            appCtx.sendBroadcast(updateIntent)
+        } catch (_: Exception) {
+        }
+    }
+
     fun refreshAllWidgets(context: Context) {
         try {
             val appCtx = context.applicationContext
             val mgr = AppWidgetManager.getInstance(appCtx)
             val prefs = HomeWidgetPlugin.getData(appCtx)
 
-            val countdownIds = mgr.getAppWidgetIds(ComponentName(appCtx, ALCountdownWidgetProvider::class.java))
-            if (countdownIds.isNotEmpty()) {
-                ALCountdownWidgetProvider().onUpdate(appCtx, mgr, countdownIds, prefs)
-            }
-
-            val tasksIds = mgr.getAppWidgetIds(ComponentName(appCtx, TasksWidgetProvider::class.java))
-            if (tasksIds.isNotEmpty()) {
-                TasksWidgetProvider().onUpdate(appCtx, mgr, tasksIds, prefs)
-            }
-
-            val calendarIds = mgr.getAppWidgetIds(ComponentName(appCtx, CalendarWidgetProvider::class.java))
-            if (calendarIds.isNotEmpty()) {
-                CalendarWidgetProvider().onUpdate(appCtx, mgr, calendarIds, prefs)
-            }
+            broadcastAndRefresh(
+                appCtx,
+                mgr,
+                ALCountdownWidgetProvider::class.java,
+                ALCountdownWidgetProvider(),
+                prefs
+            )
+            broadcastAndRefresh(
+                appCtx,
+                mgr,
+                TasksWidgetProvider::class.java,
+                TasksWidgetProvider(),
+                prefs
+            )
+            broadcastAndRefresh(
+                appCtx,
+                mgr,
+                CalendarWidgetProvider::class.java,
+                CalendarWidgetProvider(),
+                prefs
+            )
         } catch (_: Exception) {
         }
     }

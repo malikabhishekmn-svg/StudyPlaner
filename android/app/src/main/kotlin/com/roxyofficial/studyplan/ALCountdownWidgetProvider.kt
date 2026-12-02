@@ -70,7 +70,10 @@ class ALCountdownWidgetProvider : HomeWidgetProvider() {
             JSONObject()
         }
 
-        val examDateIso = json.optString("examDateIso", "")
+        val examDateIso = json.optString(
+            "examDateIso",
+            widgetData.getString("widget_exam_date_iso", "") ?: ""
+        )
         val examDisplayMode = json.optString("examDisplayMode", "days")
         val computed = computeCountdownTexts(
             examDateIso = examDateIso,
@@ -79,8 +82,14 @@ class ALCountdownWidgetProvider : HomeWidgetProvider() {
             fallbackSecondary = json.optString("secondaryText", "Tap to configure G.C.E. A/L date")
         )
 
-        val treeStage = json.optInt("treeStage", 3).coerceIn(1, 5)
-        val treeHealth = json.optInt("treeHealth", 50)
+        val treeStage = json.optInt(
+            "treeStage",
+            widgetData.getInt("widget_tree_stage", 3)
+        ).coerceIn(1, 5)
+        val treeHealth = json.optInt(
+            "treeHealth",
+            widgetData.getInt("widget_tree_health", 50)
+        )
         val treeShortLabel = json.optString("treeShortLabel", "Sapling")
         val treeColorHex = json.optString("treeColor", "#3B82F6")
 
