@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -109,6 +110,32 @@ class LeaderboardRow {
   });
 }
 
+class ReviewsSummary {
+  final double averageRating;
+  final int totalCount;
+  final List<Map<String, dynamic>> recentReviews;
+
+  const ReviewsSummary({
+    required this.averageRating,
+    required this.totalCount,
+    required this.recentReviews,
+  });
+}
+
+class FocusCompletionAlert {
+  final String title;
+  final String message;
+  final String nextModeLabel;
+  final String? taskTitle;
+
+  const FocusCompletionAlert({
+    required this.title,
+    required this.message,
+    required this.nextModeLabel,
+    this.taskTitle,
+  });
+}
+
 bool _isNetworkFailure(Object err) {
   if (err is FirebaseException) {
     if (err.code == 'unavailable' || err.code == 'failed-precondition') {
@@ -157,6 +184,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   DateTime? _focusEndTime;
   Timer? _focusTicker;
   AudioPlayer? _focusAudioPlayer;
+  FocusCompletionAlert? focusCompletionAlert;
   String? examDate;
   String examDisplayMode = 'days';
   int treeHealth = 50;
@@ -326,6 +354,9 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       notifyListeners();
       _syncWidgetsNow();
+      if (examDate != null && examDate!.isNotEmpty) {
+        unawaited(NotificationService.scheduleExamAlerts(examDate));
+      }
       if (!isOffline) {
         syncOfflineQueue();
       }
@@ -393,6 +424,9 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         }
         if (parsed['examDisplayMode'] != null) {
           examDisplayMode = parsed['examDisplayMode'].toString();
+        }
+        if (examDate != null && examDate!.isNotEmpty) {
+          unawaited(NotificationService.scheduleExamAlerts(examDate));
         }
       }
 
@@ -468,7 +502,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _listenVersionCheck() async {
-    String currentVersion = '2.1.4';
+    String currentVersion = '2.2.0';
     try {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) {
@@ -687,6 +721,9 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
                   'examDate': data['examDate'],
                   'examDisplayMode': data['examDisplayMode'] ?? 'days',
                 });
+                if (examDate != null && examDate!.isNotEmpty) {
+                  unawaited(NotificationService.scheduleExamAlerts(examDate));
+                }
               }
               if (data['treeHealth'] != null || data['lastStudyActivityAt'] != null) {
                 _saveJsonPref(StorageKeys.treeState, {
@@ -2477,10 +2514,17 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  void dismissFocusCompletionAlert() {
+    if (focusCompletionAlert == null) return;
+    focusCompletionAlert = null;
+    notifyListeners();
+  }
+
   Future<void> _completeFocusSession() async {
     _focusTicker?.cancel();
     focusRunning = false;
     _focusEndTime = null;
+    final completedMode = focusMode;
     final completedLabel = focusModeLabel;
     final completedMins = focusDurationMinutes;
 
@@ -2491,7 +2535,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       todayFocusMinutes = 0;
     }
 
-    if (focusMode == 'focus') {
+    if (completedMode == 'focus') {
       todayFocusSessions += 1;
       todayFocusMinutes += completedMins;
       await _saveJsonPref(StorageKeys.focusProgress, {
@@ -2511,6 +2555,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
 
+    try {
+      await HapticFeedback.heavyImpact();
+    } catch (_) {}
+
     if (notificationSoundEnabled) {
       try {
         _focusAudioPlayer ??= AudioPlayer();
@@ -2525,31 +2573,115 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       taskTitle: taskTitle,
     );
 
-    showToast(
-      focusMode == 'focus'
-          ? 'Focus session complete! Take a well-earned break.'
-          : '$completedLabel finished. Ready to focus!',
-      type: 'success',
-    );
-
-    if (focusMode == 'focus') {
+    if (completedMode == 'focus') {
       focusMode = (todayFocusSessions % 4 == 0) ? 'long' : 'short';
     } else {
       focusMode = 'focus';
     }
     focusRemainingSeconds = focusDurationMinutes * 60;
+
+    final alertTitle = completedMode == 'focus'
+        ? (focusMode == 'long'
+            ? 'Focus Complete — Take a $focusCustomLongMins-Min Long Break'
+            : 'Focus Complete — Take a $focusCustomShortMins-Min Break')
+        : 'Break Over — Ready to Focus';
+    final alertMsg = taskTitle != null && taskTitle.isNotEmpty
+        ? '$completedLabel finished ($taskTitle).'
+        : '$completedLabel finished. ${focusMode == 'focus' ? 'Start your next focus sprint when ready.' : 'Step back, hydrate, and recharge.'}';
+
+    focusCompletionAlert = FocusCompletionAlert(
+      title: alertTitle,
+      message: alertMsg,
+      nextModeLabel: focusModeLabel,
+      taskTitle: taskTitle,
+    );
+
+    showToast(alertTitle, type: 'success');
     notifyListeners();
   }
 
   Future<Map<String, dynamic>?> getSavedReview() async {
+    Map<String, dynamic>? localReview;
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(StorageKeys.userReview);
-      if (raw == null || raw.isEmpty) return null;
-      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
-    } catch (_) {
-      return null;
+      if (raw != null && raw.isNotEmpty) {
+        localReview = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      }
+    } catch (_) {}
+
+    final current = _auth.currentUser;
+    if (current != null && !isOffline) {
+      try {
+        final doc = await _db
+            .collection('reviews')
+            .doc(current.uid)
+            .get()
+            .timeout(const Duration(seconds: 4));
+        if (doc.exists && doc.data() != null) {
+          final remote = Map<String, dynamic>.from(doc.data()!);
+          await _saveJsonPref(StorageKeys.userReview, remote);
+          return remote;
+        }
+      } catch (_) {}
     }
+
+    return localReview;
+  }
+
+  Future<ReviewsSummary> fetchCommunityReviews() async {
+    final List<Map<String, dynamic>> items = [];
+    if (!isOffline) {
+      try {
+        final snap = await _db
+            .collection('reviews')
+            .orderBy('updatedAt', descending: true)
+            .limit(100)
+            .get()
+            .timeout(const Duration(seconds: 5));
+        for (final doc in snap.docs) {
+          final data = Map<String, dynamic>.from(doc.data());
+          data['id'] = doc.id;
+          items.add(data);
+        }
+      } catch (_) {}
+    }
+
+    final local = await getSavedReview();
+    if (local != null) {
+      final uid = local['userId']?.toString() ?? 'local';
+      final alreadyIncluded = items.any(
+        (r) => r['id']?.toString() == uid || r['userId']?.toString() == uid,
+      );
+      if (!alreadyIncluded) {
+        items.insert(0, local);
+      }
+    }
+
+    if (items.isEmpty) {
+      return const ReviewsSummary(
+        averageRating: 0.0,
+        totalCount: 0,
+        recentReviews: [],
+      );
+    }
+
+    double sum = 0;
+    int validCount = 0;
+    for (final r in items) {
+      final rating = (r['rating'] as num?)?.toInt() ?? 0;
+      if (rating >= 1 && rating <= 5) {
+        sum += rating;
+        validCount += 1;
+      }
+    }
+
+    final avg = validCount > 0 ? sum / validCount : 0.0;
+    return ReviewsSummary(
+      averageRating: avg,
+      totalCount: validCount,
+      recentReviews: items.take(20).toList(),
+    );
   }
 
   Future<bool> submitReview({
@@ -2571,7 +2703,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.1.4',
+      'appVersion': '2.2.0',
       'updatedAt': nowIso,
     };
 

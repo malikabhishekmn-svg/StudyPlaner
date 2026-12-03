@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 class StudyTreeSvg extends StatefulWidget {
   final int stage;
+  final bool isWilted;
   final double size;
   final int pulseKey;
 
   const StudyTreeSvg({
     super.key,
     this.stage = 3,
+    this.isWilted = false,
     this.size = 86,
     this.pulseKey = 0,
   });
@@ -59,6 +61,9 @@ class _StudyTreeSvgState extends State<StudyTreeSvg>
   @override
   Widget build(BuildContext context) {
     final safeStage = widget.stage.clamp(1, 5);
+    final assetPath = (safeStage == 4 && widget.isWilted)
+        ? 'assets/widget_trees/tree_stage_4_wilted.png'
+        : 'assets/widget_trees/tree_stage_$safeStage.png';
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
@@ -69,7 +74,7 @@ class _StudyTreeSvgState extends State<StudyTreeSvg>
         width: widget.size,
         height: widget.size,
         child: Image.asset(
-          'assets/widget_trees/tree_stage_$safeStage.png',
+          assetPath,
           fit: BoxFit.contain,
           filterQuality: FilterQuality.high,
         ),

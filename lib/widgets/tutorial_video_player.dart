@@ -61,6 +61,7 @@ class _TutorialVideoPlayerState extends State<TutorialVideoPlayer> {
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <style>
   html, body {
     margin: 0;
@@ -79,7 +80,8 @@ class _TutorialVideoPlayerState extends State<TutorialVideoPlayer> {
 </head>
 <body>
   <iframe
-    src="https://www.youtube.com/embed/$videoId?rel=0&modestbranding=1&playsinline=1"
+    src="https://www.youtube-nocookie.com/embed/$videoId?rel=0&modestbranding=1&playsinline=1"
+    referrerpolicy="strict-origin-when-cross-origin"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
     allowfullscreen>
   </iframe>
@@ -95,8 +97,8 @@ class _TutorialVideoPlayerState extends State<TutorialVideoPlayer> {
           onPageFinished: (_) {
             if (mounted) setState(() => _loading = false);
           },
-          onWebResourceError: (_) {
-            if (mounted) {
+          onWebResourceError: (error) {
+            if (mounted && (error.isForMainFrame ?? true)) {
               setState(() {
                 _loading = false;
                 _loadFailed = true;
@@ -105,7 +107,7 @@ class _TutorialVideoPlayerState extends State<TutorialVideoPlayer> {
           },
         ),
       )
-      ..loadHtmlString(html, baseUrl: 'https://www.youtube.com');
+      ..loadHtmlString(html, baseUrl: 'https://www.youtube-nocookie.com');
 
     _controller = ctrl;
   }

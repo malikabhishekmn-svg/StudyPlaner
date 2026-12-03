@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'constants/theme.dart';
 import 'firebase_options.dart';
 import 'providers/app_provider.dart';
@@ -21,6 +22,7 @@ import 'screens/uni_selector_screen.dart';
 import 'widgets/add_task_wizard_modal.dart';
 import 'widgets/app_drawer.dart';
 import 'widgets/avatar_view.dart';
+import 'widgets/coach_marks_overlay.dart';
 import 'widgets/confirm_modal.dart';
 import 'widgets/toast_banner.dart';
 import 'widgets/tutorial_welcome_modal.dart';
@@ -153,28 +155,62 @@ class _MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<_MainShell> {
+  static const String _hasSeenCoachMarksKey = 'has_seen_coach_marks';
+
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  bool _checkedTutorialPopup = false;
+  final GlobalKey _fabKey = GlobalKey();
+  final GlobalKey _scoreKey = GlobalKey();
+  final GlobalKey _focusTabKey = GlobalKey();
+  final GlobalKey _menuKey = GlobalKey();
+
+  bool _checkedStartupOverlays = false;
+  bool _showCoachMarks = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _maybeShowTutorialPopup();
+      _maybeShowStartupOverlays();
     });
   }
 
-  Future<void> _maybeShowTutorialPopup() async {
-    if (_checkedTutorialPopup || !mounted) return;
-    _checkedTutorialPopup = true;
+  Future<void> _maybeShowStartupOverlays() async {
+    if (_checkedStartupOverlays || !mounted) return;
+    _checkedStartupOverlays = true;
 
-    final seen = await TutorialService.hasSeenTutorialVideo();
-    if (seen || !mounted) return;
+    final seenTutorial = await TutorialService.hasSeenTutorialVideo();
+    if (!seenTutorial && mounted) {
+      final url = await TutorialService.getTutorialVideoUrl();
+      if (url.isNotEmpty && mounted) {
+        await TutorialWelcomeModal.show(context, videoUrl: url);
+      }
+    }
 
-    final url = await TutorialService.getTutorialVideoUrl();
-    if (url.isEmpty || !mounted) return;
+    if (!mounted) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final seenCoach = prefs.getBool(_hasSeenCoachMarksKey) ?? false;
+      if (!seenCoach && mounted) {
+        final app = context.read<AppProvider>();
+        if (app.showProfile) app.setShowProfile(false);
+        if (app.activeTab != 'dashboard') app.setActiveTab('dashboard');
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            setState(() => _showCoachMarks = true);
+          }
+        });
+      }
+    } catch (_) {}
+  }
 
-    await TutorialWelcomeModal.show(context, videoUrl: url);
+  Future<void> _dismissCoachMarks() async {
+    if (mounted) {
+      setState(() => _showCoachMarks = false);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_hasSeenCoachMarksKey, true);
+    } catch (_) {}
   }
 
   @override
@@ -280,12 +316,15 @@ class _MainShellState extends State<_MainShell> {
 
     final showFab = !app.showProfile && app.activeTab == 'dashboard';
 
-    return Scaffold(
-      key: _scaffoldKey,
+    return Stack(
+      children: [
+        Scaffold(
+          key: _scaffoldKey,
       backgroundColor: colors.bg,
       drawer: const AppDrawer(),
       floatingActionButton: showFab
           ? FloatingActionButton(
+              key: _fabKey,
               onPressed: () => AddTaskWizardModal.show(context),
               shape: const CircleBorder(),
               backgroundColor: colors.blue,
@@ -313,6 +352,7 @@ class _MainShellState extends State<_MainShell> {
                         tab.id == 'focus' ? colors.green : colors.red;
                     return Expanded(
                       child: InkWell(
+                        key: tab.id == 'focus' ? _focusTabKey : null,
                         onTap: () => app.setActiveTab(tab.id),
                         borderRadius: BorderRadius.circular(AppRadius.md),
                         child: Container(
@@ -446,6 +486,7 @@ class _MainShellState extends State<_MainShell> {
                   ),
                   // CLICKABLE SCORE INDICATOR -> SCORE & BADGES SCREEN
                   InkWell(
+                    key: _scoreKey,
                     onTap: () => ScoreBadgesScreen.open(context),
                     borderRadius: BorderRadius.circular(AppRadius.pill),
                     child: Container(
@@ -489,6 +530,7 @@ class _MainShellState extends State<_MainShell> {
                   const SizedBox(width: 8),
                   // TOP-RIGHT 3-LINE HAMBURGER MENU -> OPENS LEFT-TO-RIGHT DRAWER
                   InkWell(
+                    key: _menuKey,
                     onTap: () => _scaffoldKey.currentState?.openDrawer(),
                     borderRadius: BorderRadius.circular(11),
                     child: Container(
@@ -511,6 +553,79 @@ class _MainShellState extends State<_MainShell> {
               ),
             ),
 
+            if (app.focusCompletionAlert != null &&
+                (app.showProfile || app.activeTab != 'focus'))
+              Container(
+                margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: colors.greenBg,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(color: colors.greenBorder),
+                ),
+                child: Row(
+                  children: [
+                    Icon(LucideIcons.bellRing,
+                        size: 16, color: colors.greenSoft),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            app.focusCompletionAlert!.title,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            app.focusCompletionAlert!.message,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        app.setShowProfile(false);
+                        app.setActiveTab('focus');
+                      },
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text(
+                        'Open',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: colors.greenSoft,
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: app.dismissFocusCompletionAlert,
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          LucideIcons.x,
+                          size: 15,
+                          color: colors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
             // CONTENT
             Expanded(
               child: app.showProfile
@@ -528,6 +643,43 @@ class _MainShellState extends State<_MainShell> {
           ],
         ),
       ),
+        ),
+        if (_showCoachMarks)
+          CoachMarksOverlay(
+            colors: colors,
+            onFinish: _dismissCoachMarks,
+            steps: [
+              CoachMarkStep(
+                targetKey: _fabKey,
+                title: 'Add Study Tasks',
+                description:
+                    'Tap here to add study tasks & set reminders',
+                icon: LucideIcons.plusCircle,
+              ),
+              CoachMarkStep(
+                targetKey: _scoreKey,
+                title: 'Score & Badges',
+                description:
+                    'Track your study points, streaks & badges',
+                icon: MdiIcons.starOutline,
+              ),
+              CoachMarkStep(
+                targetKey: _focusTabKey,
+                title: 'Pomodoro Focus Timer',
+                description:
+                    'Use the 25/5 Pomodoro timer for deep study',
+                icon: LucideIcons.timer,
+              ),
+              CoachMarkStep(
+                targetKey: _menuKey,
+                title: 'Menu & Settings',
+                description:
+                    'Access UniSelector, Theme, Widgets & Settings',
+                icon: LucideIcons.menu,
+              ),
+            ],
+          ),
+      ],
     );
   }
 }

@@ -51,8 +51,8 @@ android {
         applicationId "com.roxyofficial.Studyplan"
         minSdkVersion 23
         targetSdkVersion flutter.targetSdkVersion
-        versionCode 10
-        versionName "2.1.4"
+        versionCode 12
+        versionName "2.2.0"
         multiDexEnabled true
     }
 
@@ -65,11 +65,19 @@ android {
                 storePassword keystoreProperties['storePassword']
             }
         }
+        ciFallback {
+            storeFile file('ci-release.keystore')
+            storePassword 'studyplan_ci_pass'
+            keyAlias 'studyplan_ci'
+            keyPassword 'studyplan_ci_pass'
+        }
     }
 
     buildTypes {
         release {
-            signingConfig keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
+            signingConfig keystorePropertiesFile.exists()
+                ? signingConfigs.release
+                : (file('ci-release.keystore').exists() ? signingConfigs.ciFallback : signingConfigs.debug)
         }
     }
 }

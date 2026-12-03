@@ -212,6 +212,7 @@ class WidgetService {
         'treeHealth': tree.health,
         'treeShortLabel': tree.shortLabel,
         'treeColor': colorToHex(tree.color),
+        'treeIsWilted': tree.isWilted,
       },
       'calendar': calendar,
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
@@ -301,6 +302,10 @@ class WidgetService {
         HomeWidget.saveWidgetData<int>(
           'widget_tree_stage',
           (countdownMap['treeStage'] as num).toInt(),
+        ),
+        HomeWidget.saveWidgetData<bool>(
+          'widget_tree_wilted',
+          countdownMap['treeIsWilted'] == true,
         ),
         HomeWidget.saveWidgetData<String>(
           'widget_theme_mode',

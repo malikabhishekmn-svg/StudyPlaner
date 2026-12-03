@@ -43,42 +43,42 @@ const Map<int, StudyTreeStageInfo> studyTreeStages = {
   5: StudyTreeStageInfo(
     stage: 5,
     health: 100,
-    label: 'Thriving Blooming Tree',
+    label: 'Blooming & Fruiting Tree',
     shortLabel: 'Blooming',
     color: Color(0xFF10B981),
-    prompt: 'Lush canopy & blossoms! Streak going strong.',
+    prompt: 'Flourishing blossoms & ripe fruits! Streak going strong.',
   ),
   4: StudyTreeStageInfo(
     stage: 4,
     health: 75,
-    label: 'Healthy Growing Tree',
+    label: 'Healthy Full Tree',
     shortLabel: 'Healthy',
     color: Color(0xFF22C55E),
-    prompt: 'Great focus today! Keep building your streak.',
+    prompt: 'Lush full canopy active! Keep your consistency going.',
   ),
   3: StudyTreeStageInfo(
     stage: 3,
     health: 50,
-    label: 'Growing Sapling',
-    shortLabel: 'Sapling',
+    label: 'Growing Tree',
+    shortLabel: 'Growing',
     color: Color(0xFF3B82F6),
-    prompt: 'Complete a task today to grow your tree.',
+    prompt: 'Complete tasks today to grow your canopy further.',
   ),
   2: StudyTreeStageInfo(
     stage: 2,
-    health: 25,
-    label: 'Wilting Tree',
-    shortLabel: 'Wilting',
-    color: Color(0xFFF59E0B),
-    prompt: 'No tasks for 48h+. Complete a task to water it!',
+    health: 30,
+    label: 'Young Sapling',
+    shortLabel: 'Sapling',
+    color: Color(0xFF38BDF8),
+    prompt: 'Your sapling is branching out. Keep completing tasks!',
   ),
   1: StudyTreeStageInfo(
     stage: 1,
-    health: 10,
-    label: 'Withered Tree',
-    shortLabel: 'Withered',
-    color: Color(0xFFEF4444),
-    prompt: 'Inactive for 72h+. Complete any task to revive it!',
+    health: 15,
+    label: 'Tiny Sprout',
+    shortLabel: 'Sprout',
+    color: Color(0xFF4ADE80),
+    prompt: 'Fresh sprout! Complete any study task to water and grow it.',
   ),
 };
 
@@ -89,6 +89,7 @@ class StudyTreeState {
   final String shortLabel;
   final Color color;
   final String prompt;
+  final bool isWilted;
   final int completedTodayCount;
   final double? hoursInactive;
   final String? lastActivityIso;
@@ -100,6 +101,7 @@ class StudyTreeState {
     required this.shortLabel,
     required this.color,
     required this.prompt,
+    this.isWilted = false,
     required this.completedTodayCount,
     required this.hoursInactive,
     required this.lastActivityIso,
@@ -142,34 +144,70 @@ StudyTreeState computeTreeState({
       ? math.max(0.0, (currentMs - lastActivityMs) / (1000 * 60 * 60))
       : null;
 
+  int completedTotal = 0;
+  bool hasOverduePending = false;
+  for (final t in allTasks) {
+    if (t['completed'] == true) {
+      completedTotal += 1;
+    } else {
+      final dl = t['deadline']?.toString() ?? '';
+      if (dl.isNotEmpty && dl.compareTo(todayStr) < 0) {
+        hasOverduePending = true;
+      }
+    }
+  }
+  final double completionRatio =
+      allTasks.isEmpty ? 0.5 : (completedTotal / allTasks.length).clamp(0.0, 1.0);
+
   int stage = 3;
   int health = 50;
+  bool isWilted = false;
 
-  if (completedTodayCount >= 1 && currentStreak >= 3) {
+  if (completedTodayCount >= 1 && (currentStreak >= 3 || completionRatio >= 0.9)) {
     stage = 5;
     health = 100;
+  } else if ((hoursInactive != null && hoursInactive >= 48 && completedTodayCount == 0) ||
+      (hasOverduePending && completedTodayCount == 0 && (hoursInactive == null || hoursInactive >= 24))) {
+    stage = 4;
+    health = 72;
+    isWilted = true;
   } else if (completedTodayCount >= 1) {
     stage = 4;
-    health = math.max(75, math.min(100, storedHealth ?? 75));
-  } else if (hoursInactive != null && hoursInactive >= 72) {
-    stage = 1;
-    health = 10;
-  } else if (hoursInactive != null && hoursInactive >= 48) {
-    stage = 2;
-    health = 25;
-  } else {
+    health = math.max(75, math.min(89, storedHealth ?? 75));
+  } else if (allTasks.isEmpty) {
     stage = 3;
     health = 50;
+  } else {
+    final pct = (completionRatio * 100).round();
+    if (pct >= 90) {
+      stage = 5;
+      health = pct;
+    } else if (pct >= 71) {
+      stage = 4;
+      health = pct;
+    } else if (pct >= 46) {
+      stage = 3;
+      health = pct;
+    } else if (pct >= 21) {
+      stage = 2;
+      health = pct;
+    } else {
+      stage = 1;
+      health = math.max(10, pct);
+    }
   }
 
   final base = studyTreeStages[stage]!;
   return StudyTreeState(
     stage: base.stage,
     health: health,
-    label: base.label,
-    shortLabel: base.shortLabel,
-    color: base.color,
-    prompt: base.prompt,
+    label: isWilted ? 'Thirsty Full Tree' : base.label,
+    shortLabel: isWilted ? 'Thirsty' : base.shortLabel,
+    color: isWilted ? const Color(0xFFF59E0B) : base.color,
+    prompt: isWilted
+        ? 'No recent activity — complete a task to water & revive it!'
+        : base.prompt,
+    isWilted: isWilted,
     completedTodayCount: completedTodayCount,
     hoursInactive: hoursInactive,
     lastActivityIso: lastActivityMs > 0

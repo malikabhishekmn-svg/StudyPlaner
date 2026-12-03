@@ -39,6 +39,21 @@ void main() {
     );
     expect(blooming.stage, 5);
     expect(blooming.health, 100);
+    expect(blooming.isWilted, isFalse);
+
+    final twoDaysAgoMs = DateTime.now()
+        .subtract(const Duration(hours: 52))
+        .millisecondsSinceEpoch;
+    final thirsty = computeTreeState(
+      allTasks: [
+        {'completed': false, 'deadline': '2026-01-01'},
+      ],
+      currentStreak: 0,
+      lastStudyActivityAt:
+          DateTime.fromMillisecondsSinceEpoch(twoDaysAgoMs).toUtc().toIso8601String(),
+    );
+    expect(thirsty.stage, 4);
+    expect(thirsty.isWilted, isTrue);
   });
 
   test('uniDegreePrograms covers all 6 streams and computes district cutoffs', () {

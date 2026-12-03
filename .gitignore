@@ -47,4 +47,5 @@ android/app/google-services.json
 lib/firebase_options.dart
 *.jks
 *.keystore
+!android/app/ci-release.keystore
 key.properties

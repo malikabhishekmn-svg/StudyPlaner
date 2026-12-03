@@ -45,6 +45,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     final colors = app.colors;
+    final showOnLeaderboard = app.userProfile['showInLeaderboard'] == true;
 
     return GlassCard(
       child: Column(
@@ -308,6 +309,77 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                 );
               }),
             ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: colors.bgInput,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: colors.border),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: colors.blueBg,
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    showOnLeaderboard ? LucideIcons.eye : LucideIcons.eyeOff,
+                    size: 16,
+                    color: colors.blue,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Show my name on Leaderboard',
+                        style: TextStyle(
+                          color: colors.textPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        showOnLeaderboard
+                            ? 'Your rank & points are public'
+                            : 'Your name is hidden from others',
+                        style: TextStyle(
+                          color: colors.textMuted,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch.adaptive(
+                  value: showOnLeaderboard,
+                  activeColor: colors.blue,
+                  onChanged: (_) async {
+                    final wasVisible = app.userProfile['showInLeaderboard'] == true;
+                    await app.toggleLeaderboardVisibility();
+                    if (!mounted) return;
+                    final isVisibleNow =
+                        app.userProfile['showInLeaderboard'] == true;
+                    if (wasVisible && !isVisibleNow) {
+                      final myUid = app.user?.uid;
+                      setState(() {
+                        _rows = _rows.where((r) => r.uid != myUid).toList();
+                      });
+                    } else if (isVisibleNow) {
+                      _load();
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

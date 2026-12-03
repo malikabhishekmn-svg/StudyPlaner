@@ -217,6 +217,7 @@ class _ExamCountdownCardState extends State<ExamCountdownCard> {
                     children: [
                       StudyTreeSvg(
                         stage: tree.stage,
+                        isWilted: tree.isWilted,
                         size: 74,
                         pulseKey: app.treePulseKey,
                       ),

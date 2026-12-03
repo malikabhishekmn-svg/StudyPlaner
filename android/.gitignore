@@ -13,3 +13,4 @@ key.properties
 **/*.jks
 key.properties
 *.jks
+!app/ci-release.keystore

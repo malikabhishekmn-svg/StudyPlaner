@@ -86,11 +86,15 @@ class ALCountdownWidgetProvider : HomeWidgetProvider() {
             "treeStage",
             widgetData.getInt("widget_tree_stage", 3)
         ).coerceIn(1, 5)
+        val treeIsWilted = json.optBoolean(
+            "treeIsWilted",
+            widgetData.getBoolean("widget_tree_wilted", false)
+        )
         val treeHealth = json.optInt(
             "treeHealth",
             widgetData.getInt("widget_tree_health", 50)
         )
-        val treeShortLabel = json.optString("treeShortLabel", "Sapling")
+        val treeShortLabel = json.optString("treeShortLabel", "Growing")
         val treeColorHex = json.optString("treeColor", "#3B82F6")
 
         val treeColor = try {
@@ -99,11 +103,12 @@ class ALCountdownWidgetProvider : HomeWidgetProvider() {
             appearance.accentColor
         }
 
-        val treeDrawableRes = when (treeStage) {
-            1 -> R.drawable.tree_stage_1
-            2 -> R.drawable.tree_stage_2
-            4 -> R.drawable.tree_stage_4
-            5 -> R.drawable.tree_stage_5
+        val treeDrawableRes = when {
+            treeStage == 1 -> R.drawable.tree_stage_1
+            treeStage == 2 -> R.drawable.tree_stage_2
+            treeStage == 4 && treeIsWilted -> R.drawable.tree_stage_4_wilted
+            treeStage == 4 -> R.drawable.tree_stage_4
+            treeStage == 5 -> R.drawable.tree_stage_5
             else -> R.drawable.tree_stage_3
         }
 

@@ -3,11 +3,211 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 
-class FocusScreen extends StatelessWidget {
+const String _hasSeenPomodoroGuideKey = 'has_seen_pomodoro_guide';
+
+class FocusScreen extends StatefulWidget {
   const FocusScreen({super.key});
+
+  @override
+  State<FocusScreen> createState() => _FocusScreenState();
+}
+
+class _FocusScreenState extends State<FocusScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeShowFirstTimeGuide();
+    });
+  }
+
+  Future<void> _maybeShowFirstTimeGuide() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final seen = prefs.getBool(_hasSeenPomodoroGuideKey) ?? false;
+      if (!seen && mounted) {
+        await _showPomodoroGuide(markSeenOnClose: true);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _showPomodoroGuide({bool markSeenOnClose = true}) async {
+    final colors = context.read<AppProvider>().colors;
+    const steps = [
+      (
+        icon: LucideIcons.target,
+        title: '1. Pick a Study Task',
+        desc: 'Select an active task below or run a free study sprint.',
+      ),
+      (
+        icon: LucideIcons.flame,
+        title: '2. Focus for 25 Mins',
+        desc: 'Stay completely focused until your Pomodoro alarm rings.',
+      ),
+      (
+        icon: LucideIcons.coffee,
+        title: '3. Take a 5-Min Break',
+        desc: 'Step away, stretch, and rest your mind between sprints.',
+      ),
+      (
+        icon: LucideIcons.repeat,
+        title: '4. Repeat 4 Cycles for 15 Mins',
+        desc: 'After 4 focus sessions, enjoy a refreshing 15-minute long break.',
+      ),
+    ];
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => Dialog(
+        backgroundColor: colors.bgCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.xl),
+          side: BorderSide(color: colors.border),
+        ),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: colors.blueBg,
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        border: Border.all(color: colors.blueBorder),
+                      ),
+                      child: Icon(
+                        LucideIcons.timer,
+                        size: 20,
+                        color: colors.blue,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'How Pomodoro Works',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Deep focus in structured intervals',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                for (final st in steps)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: colors.bgInput,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      border: Border.all(color: colors.border),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: colors.blueBg,
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
+                          ),
+                          child: Icon(st.icon, size: 17, color: colors.blueSoft),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                st.title,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                st.desc,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.35,
+                                  color: colors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 6),
+                ElevatedButton.icon(
+                  onPressed: () async {
+                    if (markSeenOnClose) {
+                      try {
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.setBool(_hasSeenPomodoroGuideKey, true);
+                      } catch (_) {}
+                    }
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                  },
+                  icon: const Icon(LucideIcons.play, size: 16),
+                  label: const Text(
+                    'Start Focusing',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: colors.blue,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (markSeenOnClose) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_hasSeenPomodoroGuideKey, true);
+      } catch (_) {}
+    }
+  }
 
   String _formatClock(int totalSeconds) {
     final safe = totalSeconds.clamp(0, 99 * 60 + 59);
@@ -182,10 +382,160 @@ class FocusScreen extends StatelessWidget {
 
     final cycleCount = app.todayFocusSessions % 4;
     final adjustStep = app.focusMode == 'short' ? 1 : 5;
+    final alert = app.focusCompletionAlert;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Focus Header with ? Guide Icon
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pomodoro Focus',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'Structured study sprints & mindful breaks',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Tooltip(
+                message: 'Pomodoro Guide',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  onTap: () => _showPomodoroGuide(markSeenOnClose: true),
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: colors.bgCard,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: colors.border),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      LucideIcons.helpCircle,
+                      size: 17,
+                      color: colors.blueSoft,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        if (alert != null) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: colors.greenBg,
+              borderRadius: BorderRadius.circular(AppRadius.lg),
+              border: Border.all(color: colors.greenBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(LucideIcons.bellRing,
+                        size: 18, color: colors.greenSoft),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        alert.title,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: app.dismissFocusCompletionAlert,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          LucideIcons.x,
+                          size: 16,
+                          color: colors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  alert.message,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        app.dismissFocusCompletionAlert();
+                        if (!app.focusRunning) {
+                          app.toggleFocusRunning();
+                        }
+                      },
+                      icon: const Icon(LucideIcons.play, size: 14),
+                      label: Text(
+                        'Start ${alert.nextModeLabel}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: colors.green,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 8),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: app.dismissFocusCompletionAlert,
+                      child: Text(
+                        'Dismiss',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: colors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+
         // Preset Mode Segmented Bar
         Container(
           padding: const EdgeInsets.all(4),

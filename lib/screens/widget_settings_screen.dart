@@ -313,7 +313,9 @@ class _WidgetSettingsScreenState extends State<WidgetSettingsScreen> {
                               border: Border.all(color: previewBorder),
                             ),
                             child: Image.asset(
-                              'assets/widget_trees/tree_stage_${tree.stage.clamp(1, 5)}.png',
+                              (tree.stage == 4 && tree.isWilted)
+                                  ? 'assets/widget_trees/tree_stage_4_wilted.png'
+                                  : 'assets/widget_trees/tree_stage_${tree.stage.clamp(1, 5)}.png',
                               fit: BoxFit.contain,
                             ),
                           ),

@@ -532,6 +532,75 @@ class NotificationService {
         }
       }
 
+      // Daily 7:30 AM A/L Exam Countdown Notification with Custom Illustration (BigPictureStyle)
+      final localNow = tz.TZDateTime.now(tz.local);
+      final examLocalMidnight = DateTime(examDate.year, examDate.month, examDate.day);
+      for (int offset = 0; offset < 7; offset++) {
+        var morning = tz.TZDateTime(
+          tz.local,
+          localNow.year,
+          localNow.month,
+          localNow.day,
+          7,
+          30,
+        ).add(Duration(days: offset));
+        if (!morning.isAfter(localNow.add(const Duration(seconds: 5)))) {
+          continue;
+        }
+        final morningMidnight = DateTime(morning.year, morning.month, morning.day);
+        final daysLeft = examLocalMidnight.difference(morningMidnight).inDays;
+        if (daysLeft < 0) continue;
+
+        final dailyTitle = daysLeft == 0
+            ? 'G.C.E. A/L Exam Day!'
+            : '$daysLeft Day${daysLeft == 1 ? '' : 's'} Left for G.C.E. A/L';
+        final dailyBody = daysLeft == 0
+            ? 'Today is your G.C.E. A/L exam. Stay calm and give it your best!'
+            : '$daysLeft Days Left for G.C.E. A/L — Stay consistent and complete today\'s study goals!';
+
+        final dailyId = _idFromKey('exam_daily_$offset');
+        final bigPicture = BigPictureStyleInformation(
+          const DrawableResourceAndroidBitmap('exam_daily_banner'),
+          largeIcon: const DrawableResourceAndroidBitmap('exam_daily_banner'),
+          contentTitle: dailyTitle,
+          summaryText: dailyBody,
+        );
+
+        await _plugin.zonedSchedule(
+          dailyId,
+          dailyTitle,
+          dailyBody,
+          morning,
+          NotificationDetails(
+            android: AndroidNotificationDetails(
+              channelId,
+              !soundEnabled
+                  ? 'Exam Alerts (Silent)'
+                  : (tone.id == 'notify.wav'
+                      ? 'Exam Alerts'
+                      : 'Exam Alerts (${tone.label})'),
+              importance: Importance.high,
+              priority: Priority.high,
+              playSound: soundEnabled,
+              sound: soundEnabled
+                  ? RawResourceAndroidNotificationSound(tone.rawName)
+                  : null,
+              styleInformation: bigPicture,
+            ),
+            iOS: DarwinNotificationDetails(
+              presentSound: soundEnabled,
+              sound: soundEnabled ? tone.id : null,
+            ),
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          matchDateTimeComponents: offset == 6 ? DateTimeComponents.time : null,
+          payload: jsonEncode({'type': 'exam-daily-countdown'}),
+        );
+        newIds.add(dailyId);
+      }
+
       if (newIds.isNotEmpty) {
         await prefs.setString(_examAlertIdsKey, jsonEncode(newIds));
       }
