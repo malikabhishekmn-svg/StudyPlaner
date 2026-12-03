@@ -37,10 +37,23 @@ class _ReviewsModalState extends State<ReviewsModal> {
   @override
   void initState() {
     super.initState();
-    _loadData();
+    final app = context.read<AppProvider>();
+    // Render cached user review & cached community summary IMMEDIATELY on frame 1
+    final cachedUser = app.cachedUserReview;
+    if (cachedUser != null) {
+      final savedRating = (cachedUser['rating'] as num?)?.toInt();
+      if (savedRating != null && savedRating >= 1 && savedRating <= 5) {
+        _rating = savedRating;
+      }
+      _commentCtrl.text = cachedUser['comment']?.toString() ?? '';
+      _loadedExisting = true;
+    }
+    _community = app.cachedCommunityReviews;
+    _loadingCommunity = false;
+    _refreshInBackground();
   }
 
-  Future<void> _loadData() async {
+  Future<void> _refreshInBackground() async {
     final app = context.read<AppProvider>();
     final savedFuture = app.getSavedReview();
     final communityFuture = app.fetchCommunityReviews();
@@ -49,12 +62,14 @@ class _ReviewsModalState extends State<ReviewsModal> {
 
     if (!mounted) return;
     setState(() {
-      if (saved != null) {
+      if (saved != null && !_submitting) {
         final savedRating = (saved['rating'] as num?)?.toInt();
-        if (savedRating != null && savedRating >= 1 && savedRating <= 5) {
+        if (savedRating != null && savedRating >= 1 && savedRating <= 5 && !_loadedExisting) {
           _rating = savedRating;
         }
-        _commentCtrl.text = saved['comment']?.toString() ?? '';
+        if (!_loadedExisting && _commentCtrl.text.isEmpty) {
+          _commentCtrl.text = saved['comment']?.toString() ?? '';
+        }
         _loadedExisting = true;
       }
       _community = community;

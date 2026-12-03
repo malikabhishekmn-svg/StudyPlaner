@@ -609,66 +609,79 @@ class _FocusScreenState extends State<FocusScreen> {
               ),
               const SizedBox(height: 22),
 
-              // Circular Progress Ring
+              // Circular Progress Ring & Countdown (Isolated ValueListenableBuilder — zero full-tree rebuilds!)
               SizedBox(
                 width: 232,
                 height: 232,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    CustomPaint(
-                      size: const Size(232, 232),
-                      painter: _RingPainter(
-                        progress: app.focusProgress,
-                        trackColor: colors.border,
-                        progressColor: accent,
-                      ),
-                    ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: app.focusSecondsNotifier,
+                  builder: (context, remainingSecs, _) {
+                    final totalSecs = app.focusTotalSeconds;
+                    final progress = totalSecs <= 0
+                        ? 0.0
+                        : (1.0 - (remainingSecs / totalSecs)).clamp(0.0, 1.0);
+                    return Stack(
+                      alignment: Alignment.center,
                       children: [
-                        Text(
-                          _formatClock(app.focusRemainingSeconds),
-                          style: TextStyle(
-                            fontFamily: 'Outfit',
-                            fontSize: 52,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -1.5,
-                            color: colors.textPrimary,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        CustomPaint(
+                          size: const Size(232, 232),
+                          painter: _RingPainter(
+                            progress: progress,
+                            trackColor: colors.border,
+                            progressColor: accent,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Row(
+                        Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _DurationStepBtn(
-                              icon: LucideIcons.minus,
-                              enabled: !app.focusRunning,
-                              colors: colors,
-                              onTap: () => app.adjustFocusMinutes(-adjustStep),
-                            ),
-                            const SizedBox(width: 10),
                             Text(
-                              '${app.focusDurationMinutes} min',
+                              _formatClock(remainingSecs),
                               style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: colors.textMuted,
+                                fontFamily: 'Outfit',
+                                fontSize: 52,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -1.5,
+                                color: colors.textPrimary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ],
                               ),
                             ),
-                            const SizedBox(width: 10),
-                            _DurationStepBtn(
-                              icon: LucideIcons.plus,
-                              enabled: !app.focusRunning,
-                              colors: colors,
-                              onTap: () => app.adjustFocusMinutes(adjustStep),
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _DurationStepBtn(
+                                  icon: LucideIcons.minus,
+                                  enabled: !app.focusRunning,
+                                  colors: colors,
+                                  onTap: () =>
+                                      app.adjustFocusMinutes(-adjustStep),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  '${app.focusDurationMinutes} min',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.textMuted,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                _DurationStepBtn(
+                                  icon: LucideIcons.plus,
+                                  enabled: !app.focusRunning,
+                                  colors: colors,
+                                  onTap: () =>
+                                      app.adjustFocusMinutes(adjustStep),
+                                ),
+                              ],
                             ),
                           ],
                         ),
                       ],
-                    ),
-                  ],
+                    );
+                  },
                 ),
               ),
               const SizedBox(height: 22),

@@ -6,6 +6,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -39,7 +40,9 @@ class StorageKeys {
   static const String notificationSoundEnabled =
       'studyPlannerNotificationSoundEnabled';
   static const String focusProgress = 'studyPlannerFocusProgress';
+  static const String pomodoroSession = 'studyPlannerPomodoroSession';
   static const String userReview = 'studyPlannerUserReview';
+  static const String communityReviewsCache = 'studyPlannerCommunityReviewsCache';
 }
 
 class ToastMessage {
@@ -185,6 +188,16 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _focusTicker;
   AudioPlayer? _focusAudioPlayer;
   FocusCompletionAlert? focusCompletionAlert;
+  final ValueNotifier<int> focusSecondsNotifier = ValueNotifier<int>(25 * 60);
+  static const MethodChannel _pomodoroChannel =
+      MethodChannel('com.roxyofficial.studyplan/pomodoro');
+
+  Map<String, dynamic>? cachedUserReview;
+  ReviewsSummary cachedCommunityReviews = const ReviewsSummary(
+    averageRating: 0.0,
+    totalCount: 0,
+    recentReviews: [],
+  );
   String? examDate;
   String examDisplayMode = 'days';
   int treeHealth = 50;
@@ -296,6 +309,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     _toastTimer?.cancel();
     _focusTicker?.cancel();
     _focusAudioPlayer?.dispose();
+    focusSecondsNotifier.dispose();
     _cleanupUserListeners();
     _authSub?.cancel();
     _versionSub?.cancel();
@@ -344,14 +358,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
       pendingSyncCount = q.length;
-      if (focusRunning && _focusEndTime != null) {
-        final rem = _focusEndTime!.difference(DateTime.now()).inSeconds;
-        if (rem <= 0) {
-          unawaited(_completeFocusSession());
-        } else {
-          focusRemainingSeconds = rem;
-        }
-      }
+      await _syncFromNativePomodoroState();
       notifyListeners();
       _syncWidgetsNow();
       if (examDate != null && examDate!.isNotEmpty) {
@@ -404,6 +411,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       notificationTone = await NotificationService.getSelectedNotificationTone();
       notificationSoundEnabled =
           await NotificationService.isNotificationSoundEnabled();
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        unawaited(_pomodoroChannel
+            .invokeMethod('updateSoundEnabled', {'enabled': notificationSoundEnabled})
+            .catchError((_) => null));
+      }
 
       final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
       _focusDateKey = todayKey;
@@ -415,6 +427,24 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
           todayFocusMinutes = (parsed['minutes'] as num?)?.toInt() ?? 0;
         }
       }
+
+      final userRevRaw = prefs.getString(StorageKeys.userReview);
+      if (userRevRaw != null && userRevRaw.isNotEmpty) {
+        cachedUserReview = Map<String, dynamic>.from(jsonDecode(userRevRaw) as Map);
+      }
+      final commRevRaw = prefs.getString(StorageKeys.communityReviewsCache);
+      if (commRevRaw != null && commRevRaw.isNotEmpty) {
+        final parsedComm = Map<String, dynamic>.from(jsonDecode(commRevRaw) as Map);
+        cachedCommunityReviews = ReviewsSummary(
+          averageRating: (parsedComm['averageRating'] as num?)?.toDouble() ?? 0.0,
+          totalCount: (parsedComm['totalCount'] as num?)?.toInt() ?? 0,
+          recentReviews: ((parsedComm['recentReviews'] as List?) ?? [])
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList(),
+        );
+      }
+
+      await _restoreLocalAndNativePomodoro(prefs);
 
       final examRaw = prefs.getString(StorageKeys.examConfig);
       if (examRaw != null && examRaw.isNotEmpty) {
@@ -502,7 +532,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _listenVersionCheck() async {
-    String currentVersion = '2.2.1';
+    String currentVersion = '2.2.2';
     try {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) {
@@ -576,6 +606,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         user = currentUser;
         authLoading = false;
         notifyListeners();
+        unawaited(fetchCommunityReviews().catchError((_) => cachedCommunityReviews));
 
         try {
           final prefs = await SharedPreferences.getInstance();
@@ -1152,6 +1183,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     notificationSoundEnabled = next;
     notifyListeners();
     await NotificationService.saveNotificationSoundEnabled(next);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_pomodoroChannel
+          .invokeMethod('updateSoundEnabled', {'enabled': next})
+          .catchError((_) => null));
+    }
 
     for (final t in allTasks) {
       if (t['completed'] != true) {
@@ -2431,6 +2467,229 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     showToast('Adding task for $dateLabel', type: 'info');
   }
 
+  String _resolveFocusTaskTitle() {
+    if (focusTaskId == null) return '';
+    for (final t in allTasks) {
+      if (t['id']?.toString() == focusTaskId) {
+        return t['title']?.toString() ?? '';
+      }
+    }
+    return '';
+  }
+
+  void _startFocusTicker() {
+    _focusTicker?.cancel();
+    _focusTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_focusEndTime == null || !focusRunning) return;
+      final rem =
+          ((_focusEndTime!.millisecondsSinceEpoch - DateTime.now().millisecondsSinceEpoch) / 1000)
+              .ceil();
+      if (rem <= 0) {
+        focusRemainingSeconds = 0;
+        focusSecondsNotifier.value = 0;
+        unawaited(_completeFocusSession());
+      } else if (rem != focusRemainingSeconds) {
+        focusRemainingSeconds = rem;
+        focusSecondsNotifier.value = rem;
+      }
+    });
+  }
+
+  Future<void> _persistPomodoroSession({int? targetEndEpochMs}) async {
+    await _saveJsonPref(StorageKeys.pomodoroSession, {
+      'isRunning': focusRunning,
+      'mode': focusMode,
+      'targetEndEpochMillis': targetEndEpochMs ?? (_focusEndTime?.millisecondsSinceEpoch ?? 0),
+      'remainingSeconds': focusRemainingSeconds,
+      'selectedTaskId': focusTaskId,
+      'selectedTaskTitle': _resolveFocusTaskTitle(),
+      'focusCustomFocusMins': focusCustomFocusMins,
+      'focusCustomShortMins': focusCustomShortMins,
+      'focusCustomLongMins': focusCustomLongMins,
+    });
+  }
+
+  Future<void> _restoreLocalAndNativePomodoro(SharedPreferences prefs) async {
+    try {
+      final raw = prefs.getString(StorageKeys.pomodoroSession);
+      if (raw != null && raw.isNotEmpty) {
+        final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        if (map['focusCustomFocusMins'] != null) {
+          focusCustomFocusMins =
+              (map['focusCustomFocusMins'] as num).toInt().clamp(5, 90);
+        }
+        if (map['focusCustomShortMins'] != null) {
+          focusCustomShortMins =
+              (map['focusCustomShortMins'] as num).toInt().clamp(1, 30);
+        }
+        if (map['focusCustomLongMins'] != null) {
+          focusCustomLongMins =
+              (map['focusCustomLongMins'] as num).toInt().clamp(5, 60);
+        }
+        final savedMode = map['mode']?.toString();
+        if (savedMode == 'focus' || savedMode == 'short' || savedMode == 'long') {
+          focusMode = savedMode!;
+        }
+        focusTaskId = map['selectedTaskId']?.toString();
+        final wasRunning = map['isRunning'] == true;
+        final targetEndMs = (map['targetEndEpochMillis'] as num?)?.toInt() ?? 0;
+        final savedRem = (map['remainingSeconds'] as num?)?.toInt();
+
+        if (wasRunning && targetEndMs > 0) {
+          final rem =
+              ((targetEndMs - DateTime.now().millisecondsSinceEpoch) / 1000).ceil();
+          if (rem > 0) {
+            focusRunning = true;
+            _focusEndTime = DateTime.fromMillisecondsSinceEpoch(targetEndMs);
+            focusRemainingSeconds = rem;
+            focusSecondsNotifier.value = rem;
+            _startFocusTicker();
+          } else {
+            focusRunning = false;
+            _focusEndTime = null;
+            focusRemainingSeconds = 0;
+            focusSecondsNotifier.value = 0;
+          }
+        } else if (savedRem != null && savedRem > 0) {
+          focusRemainingSeconds = savedRem;
+          focusSecondsNotifier.value = savedRem;
+        } else {
+          focusRemainingSeconds = focusDurationMinutes * 60;
+          focusSecondsNotifier.value = focusRemainingSeconds;
+        }
+      }
+    } catch (_) {}
+
+    await _syncFromNativePomodoroState();
+  }
+
+  Future<void> _syncFromNativePomodoroState() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final native = await _pomodoroChannel
+          .invokeMapMethod<String, dynamic>('getNativeState');
+      if (native == null) return;
+
+      final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      if (_focusDateKey != todayKey) {
+        _focusDateKey = todayKey;
+        todayFocusSessions = 0;
+        todayFocusMinutes = 0;
+      }
+
+      final pendingSessions =
+          (native['pendingCompletedFocusSessions'] as num?)?.toInt() ?? 0;
+      final pendingMinutes =
+          (native['pendingCompletedFocusMinutes'] as num?)?.toInt() ?? 0;
+      if (pendingSessions > 0) {
+        todayFocusSessions += pendingSessions;
+        todayFocusMinutes += pendingMinutes;
+        await _saveJsonPref(StorageKeys.focusProgress, {
+          'date': todayKey,
+          'sessions': todayFocusSessions,
+          'minutes': todayFocusMinutes,
+        });
+      }
+
+      final pendingAction = native['pendingFlutterAction']?.toString() ?? '';
+      final nativeRunning = native['isRunning'] == true;
+      final nativeMode = native['mode']?.toString() ?? focusMode;
+      final targetEndMs = (native['targetEndEpochMs'] as num?)?.toInt() ?? 0;
+      final nativeRem =
+          (native['remainingSeconds'] as num?)?.toInt() ?? focusRemainingSeconds;
+      final alarmRinging = native['alarmRinging'] == true;
+
+      if (pendingAction == 'paused') {
+        _focusTicker?.cancel();
+        focusRunning = false;
+        _focusEndTime = null;
+        focusRemainingSeconds = nativeRem.clamp(0, focusTotalSeconds);
+        focusSecondsNotifier.value = focusRemainingSeconds;
+        await _persistPomodoroSession(targetEndEpochMs: 0);
+      } else if (pendingAction == 'stopped') {
+        _focusTicker?.cancel();
+        focusRunning = false;
+        _focusEndTime = null;
+        focusRemainingSeconds = focusDurationMinutes * 60;
+        focusSecondsNotifier.value = focusRemainingSeconds;
+        await _persistPomodoroSession(targetEndEpochMs: 0);
+      } else if (pendingAction == 'completed_dismissed') {
+        _focusTicker?.cancel();
+        focusRunning = false;
+        _focusEndTime = null;
+        if (nativeMode == 'focus' || nativeMode == 'short' || nativeMode == 'long') {
+          focusMode = nativeMode;
+        }
+        focusRemainingSeconds = focusDurationMinutes * 60;
+        focusSecondsNotifier.value = focusRemainingSeconds;
+        focusCompletionAlert = null;
+        await _persistPomodoroSession(targetEndEpochMs: 0);
+      } else if (pendingAction == 'started_next') {
+        if (nativeMode == 'focus' || nativeMode == 'short' || nativeMode == 'long') {
+          focusMode = nativeMode;
+        }
+        focusCompletionAlert = null;
+        activeTab = 'focus';
+        showProfile = false;
+        if (nativeRunning && targetEndMs > 0) {
+          final rem =
+              ((targetEndMs - DateTime.now().millisecondsSinceEpoch) / 1000).ceil();
+          if (rem > 0) {
+            focusRunning = true;
+            _focusEndTime = DateTime.fromMillisecondsSinceEpoch(targetEndMs);
+            focusRemainingSeconds = rem;
+            focusSecondsNotifier.value = rem;
+            _startFocusTicker();
+            await _persistPomodoroSession(targetEndEpochMs: targetEndMs);
+          }
+        }
+      } else if (nativeRunning && targetEndMs > 0) {
+        if (nativeMode == 'focus' || nativeMode == 'short' || nativeMode == 'long') {
+          focusMode = nativeMode;
+        }
+        final rem =
+            ((targetEndMs - DateTime.now().millisecondsSinceEpoch) / 1000).ceil();
+        if (rem <= 0) {
+          await _completeFocusSession();
+        } else {
+          focusRunning = true;
+          _focusEndTime = DateTime.fromMillisecondsSinceEpoch(targetEndMs);
+          focusRemainingSeconds = rem;
+          focusSecondsNotifier.value = rem;
+          _startFocusTicker();
+          await _persistPomodoroSession(targetEndEpochMs: targetEndMs);
+        }
+      } else if (alarmRinging) {
+        _focusTicker?.cancel();
+        focusRunning = false;
+        _focusEndTime = null;
+        if (nativeMode == 'focus' || nativeMode == 'short' || nativeMode == 'long') {
+          focusMode = nativeMode;
+        }
+        focusRemainingSeconds = focusDurationMinutes * 60;
+        focusSecondsNotifier.value = focusRemainingSeconds;
+        final compMode = native['completedMode']?.toString() ?? 'focus';
+        final compLabel =
+            native['completedModeLabel']?.toString() ?? 'Focus Session';
+        final nextLbl = native['nextModeLabel']?.toString() ?? focusModeLabel;
+        focusCompletionAlert = FocusCompletionAlert(
+          title: compMode == 'focus'
+              ? 'Focus Complete — Ready for $nextLbl'
+              : 'Break Over — Ready to Focus',
+          message: '$compLabel finished.',
+          nextModeLabel: nextLbl,
+          taskTitle: native['completedTaskTitle']?.toString(),
+        );
+      }
+
+      if (pendingSessions > 0 || pendingAction.isNotEmpty) {
+        await _pomodoroChannel
+            .invokeMethod('clearPendingSync')
+            .catchError((_) => null);
+      }
+    } catch (_) {}
+  }
+
   void setFocusMode(String mode) {
     if (mode != 'focus' && mode != 'short' && mode != 'long') return;
     _focusTicker?.cancel();
@@ -2438,6 +2697,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     _focusEndTime = null;
     focusMode = mode;
     focusRemainingSeconds = focusDurationMinutes * 60;
+    focusSecondsNotifier.value = focusRemainingSeconds;
+    unawaited(_persistPomodoroSession(targetEndEpochMs: 0));
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_pomodoroChannel.invokeMethod('stopSession').catchError((_) => null));
+    }
     notifyListeners();
   }
 
@@ -2451,11 +2715,14 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       focusCustomFocusMins = (focusCustomFocusMins + delta).clamp(5, 90);
     }
     focusRemainingSeconds = focusDurationMinutes * 60;
+    focusSecondsNotifier.value = focusRemainingSeconds;
+    unawaited(_persistPomodoroSession(targetEndEpochMs: 0));
     notifyListeners();
   }
 
   void setFocusTaskId(String? taskId) {
     focusTaskId = (taskId != null && taskId.isNotEmpty) ? taskId : null;
+    unawaited(_persistPomodoroSession());
     notifyListeners();
   }
 
@@ -2463,11 +2730,21 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (focusRunning) {
       _focusTicker?.cancel();
       if (_focusEndTime != null) {
-        final rem = _focusEndTime!.difference(DateTime.now()).inSeconds;
+        final rem =
+            ((_focusEndTime!.millisecondsSinceEpoch - DateTime.now().millisecondsSinceEpoch) /
+                    1000)
+                .ceil();
         focusRemainingSeconds = rem.clamp(0, focusTotalSeconds);
       }
       focusRunning = false;
       _focusEndTime = null;
+      focusSecondsNotifier.value = focusRemainingSeconds;
+      unawaited(_persistPomodoroSession(targetEndEpochMs: 0));
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        unawaited(_pomodoroChannel.invokeMethod('pauseSession', {
+          'remainingSeconds': focusRemainingSeconds,
+        }).catchError((_) => null));
+      }
       notifyListeners();
       return;
     }
@@ -2475,19 +2752,29 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (focusRemainingSeconds <= 0) {
       focusRemainingSeconds = focusDurationMinutes * 60;
     }
+    focusCompletionAlert = null;
     focusRunning = true;
     _focusEndTime = DateTime.now().add(Duration(seconds: focusRemainingSeconds));
-    _focusTicker?.cancel();
-    _focusTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_focusEndTime == null) return;
-      final rem = _focusEndTime!.difference(DateTime.now()).inSeconds;
-      if (rem <= 0) {
-        unawaited(_completeFocusSession());
-      } else if (rem != focusRemainingSeconds) {
-        focusRemainingSeconds = rem;
-        notifyListeners();
-      }
-    });
+    final targetMs = _focusEndTime!.millisecondsSinceEpoch;
+    focusSecondsNotifier.value = focusRemainingSeconds;
+    _startFocusTicker();
+    unawaited(_persistPomodoroSession(targetEndEpochMs: targetMs));
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_pomodoroChannel.invokeMethod('startSession', {
+        'mode': focusMode,
+        'modeLabel': focusModeLabel,
+        'targetEndEpochMs': targetMs,
+        'durationSeconds': focusTotalSeconds,
+        'taskTitle': _resolveFocusTaskTitle(),
+        'soundEnabled': notificationSoundEnabled,
+        'todayFocusSessions': todayFocusSessions,
+        'focusMins': focusCustomFocusMins,
+        'shortBreakMins': focusCustomShortMins,
+        'longBreakMins': focusCustomLongMins,
+      }).catchError((_) => null));
+    }
+
     notifyListeners();
   }
 
@@ -2496,6 +2783,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     focusRunning = false;
     _focusEndTime = null;
     focusRemainingSeconds = focusDurationMinutes * 60;
+    focusSecondsNotifier.value = focusRemainingSeconds;
+    unawaited(_persistPomodoroSession(targetEndEpochMs: 0));
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_pomodoroChannel.invokeMethod('stopSession').catchError((_) => null));
+    }
     notifyListeners();
   }
 
@@ -2511,22 +2803,35 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       focusMode = 'focus';
     }
     focusRemainingSeconds = focusDurationMinutes * 60;
+    focusSecondsNotifier.value = focusRemainingSeconds;
+    unawaited(_persistPomodoroSession(targetEndEpochMs: 0));
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_pomodoroChannel.invokeMethod('stopSession').catchError((_) => null));
+    }
     notifyListeners();
   }
 
   void dismissFocusCompletionAlert() {
     if (focusCompletionAlert == null) return;
     focusCompletionAlert = null;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_pomodoroChannel.invokeMethod('dismissAlarm').catchError((_) => null));
+    }
     notifyListeners();
   }
 
   Future<void> _completeFocusSession() async {
+    if (!focusRunning && _focusEndTime == null && focusRemainingSeconds > 0) return;
     _focusTicker?.cancel();
     focusRunning = false;
+    final endedAtMs =
+        _focusEndTime?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch;
     _focusEndTime = null;
     final completedMode = focusMode;
     final completedLabel = focusModeLabel;
     final completedMins = focusDurationMinutes;
+    final completedDurationSec = focusTotalSeconds;
+    final taskTitle = _resolveFocusTaskTitle();
 
     final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
     if (_focusDateKey != todayKey) {
@@ -2545,33 +2850,35 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       });
     }
 
-    String? taskTitle;
-    if (focusTaskId != null) {
-      for (final t in allTasks) {
-        if (t['id']?.toString() == focusTaskId) {
-          taskTitle = t['title']?.toString();
-          break;
-        }
-      }
-    }
-
     try {
       await HapticFeedback.heavyImpact();
     } catch (_) {}
 
-    if (notificationSoundEnabled) {
-      try {
-        _focusAudioPlayer ??= AudioPlayer();
-        final meta = NotificationService.getToneMeta(notificationTone);
-        await _focusAudioPlayer!.stop();
-        await _focusAudioPlayer!.play(AssetSource(meta.assetPath));
-      } catch (_) {}
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      await _pomodoroChannel.invokeMethod('triggerAlarm', {
+        'targetEndEpochMs': endedAtMs,
+        'mode': completedMode,
+        'modeLabel': completedLabel,
+        'durationSeconds': completedDurationSec,
+        'taskTitle': taskTitle,
+      }).catchError((_) => null);
+      await _pomodoroChannel
+          .invokeMethod('clearPendingSync')
+          .catchError((_) => null);
+    } else {
+      if (notificationSoundEnabled) {
+        try {
+          _focusAudioPlayer ??= AudioPlayer();
+          final meta = NotificationService.getToneMeta(notificationTone);
+          await _focusAudioPlayer!.stop();
+          await _focusAudioPlayer!.play(AssetSource(meta.assetPath));
+        } catch (_) {}
+      }
+      await NotificationService.sendFocusCompleteNotification(
+        modeLabel: completedLabel,
+        taskTitle: taskTitle.isNotEmpty ? taskTitle : null,
+      );
     }
-
-    await NotificationService.sendFocusCompleteNotification(
-      modeLabel: completedLabel,
-      taskTitle: taskTitle,
-    );
 
     if (completedMode == 'focus') {
       focusMode = (todayFocusSessions % 4 == 0) ? 'long' : 'short';
@@ -2579,13 +2886,15 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       focusMode = 'focus';
     }
     focusRemainingSeconds = focusDurationMinutes * 60;
+    focusSecondsNotifier.value = focusRemainingSeconds;
+    await _persistPomodoroSession(targetEndEpochMs: 0);
 
     final alertTitle = completedMode == 'focus'
         ? (focusMode == 'long'
             ? 'Focus Complete — Take a $focusCustomLongMins-Min Long Break'
             : 'Focus Complete — Take a $focusCustomShortMins-Min Break')
         : 'Break Over — Ready to Focus';
-    final alertMsg = taskTitle != null && taskTitle.isNotEmpty
+    final alertMsg = taskTitle.isNotEmpty
         ? '$completedLabel finished ($taskTitle).'
         : '$completedLabel finished. ${focusMode == 'focus' ? 'Start your next focus sprint when ready.' : 'Step back, hydrate, and recharge.'}';
 
@@ -2593,7 +2902,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       title: alertTitle,
       message: alertMsg,
       nextModeLabel: focusModeLabel,
-      taskTitle: taskTitle,
+      taskTitle: taskTitle.isNotEmpty ? taskTitle : null,
     );
 
     showToast(alertTitle, type: 'success');
@@ -2601,14 +2910,17 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<Map<String, dynamic>?> getSavedReview() async {
-    Map<String, dynamic>? localReview;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(StorageKeys.userReview);
-      if (raw != null && raw.isNotEmpty) {
-        localReview = Map<String, dynamic>.from(jsonDecode(raw) as Map);
-      }
-    } catch (_) {}
+    Map<String, dynamic>? localReview = cachedUserReview;
+    if (localReview == null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(StorageKeys.userReview);
+        if (raw != null && raw.isNotEmpty) {
+          localReview = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+          cachedUserReview = localReview;
+        }
+      } catch (_) {}
+    }
 
     final current = _auth.currentUser;
     if (current != null && !isOffline) {
@@ -2620,6 +2932,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             .timeout(const Duration(seconds: 4));
         if (doc.exists && doc.data() != null) {
           final remote = Map<String, dynamic>.from(doc.data()!);
+          cachedUserReview = remote;
           await _saveJsonPref(StorageKeys.userReview, remote);
           return remote;
         }
@@ -2629,35 +2942,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     return localReview;
   }
 
-  Future<ReviewsSummary> fetchCommunityReviews() async {
-    final List<Map<String, dynamic>> items = [];
-    if (!isOffline) {
-      try {
-        final snap = await _db
-            .collection('reviews')
-            .orderBy('updatedAt', descending: true)
-            .limit(100)
-            .get()
-            .timeout(const Duration(seconds: 5));
-        for (final doc in snap.docs) {
-          final data = Map<String, dynamic>.from(doc.data());
-          data['id'] = doc.id;
-          items.add(data);
-        }
-      } catch (_) {}
-    }
-
-    final local = await getSavedReview();
-    if (local != null) {
-      final uid = local['userId']?.toString() ?? 'local';
-      final alreadyIncluded = items.any(
-        (r) => r['id']?.toString() == uid || r['userId']?.toString() == uid,
-      );
-      if (!alreadyIncluded) {
-        items.insert(0, local);
-      }
-    }
-
+  ReviewsSummary _summarizeReviews(List<Map<String, dynamic>> items) {
     if (items.isEmpty) {
       return const ReviewsSummary(
         averageRating: 0.0,
@@ -2684,6 +2969,49 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
+  Future<ReviewsSummary> fetchCommunityReviews() async {
+    final List<Map<String, dynamic>> items = [];
+    if (!isOffline) {
+      try {
+        final snap = await _db
+            .collection('reviews')
+            .orderBy('updatedAt', descending: true)
+            .limit(100)
+            .get()
+            .timeout(const Duration(seconds: 5));
+        for (final doc in snap.docs) {
+          final data = Map<String, dynamic>.from(doc.data());
+          data['id'] = doc.id;
+          items.add(data);
+        }
+      } catch (_) {}
+    }
+
+    final local = cachedUserReview ?? await getSavedReview();
+    if (local != null) {
+      final uid = local['userId']?.toString() ?? 'local';
+      final alreadyIncluded = items.any(
+        (r) => r['id']?.toString() == uid || r['userId']?.toString() == uid,
+      );
+      if (!alreadyIncluded) {
+        items.insert(0, local);
+      }
+    }
+
+    if (items.isEmpty && cachedCommunityReviews.totalCount > 0) {
+      return cachedCommunityReviews;
+    }
+
+    final summary = _summarizeReviews(items);
+    cachedCommunityReviews = summary;
+    await _saveJsonPref(StorageKeys.communityReviewsCache, {
+      'averageRating': summary.averageRating,
+      'totalCount': summary.totalCount,
+      'recentReviews': summary.recentReviews,
+    });
+    return summary;
+  }
+
   Future<bool> submitReview({
     required int rating,
     required String comment,
@@ -2699,15 +3027,36 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             : 'Student');
 
     final payload = <String, dynamic>{
+      'id': current?.uid ?? 'local',
       'userId': current?.uid ?? 'local',
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.2.1',
+      'appVersion': '2.2.2',
       'updatedAt': nowIso,
     };
 
+    cachedUserReview = payload;
     await _saveJsonPref(StorageKeys.userReview, payload);
+
+    final updatedList = List<Map<String, dynamic>>.from(
+      cachedCommunityReviews.recentReviews,
+    );
+    final myUid = payload['userId'].toString();
+    final existingIdx = updatedList.indexWhere(
+      (r) => r['id']?.toString() == myUid || r['userId']?.toString() == myUid,
+    );
+    if (existingIdx != -1) {
+      updatedList[existingIdx] = payload;
+    } else {
+      updatedList.insert(0, payload);
+    }
+    cachedCommunityReviews = _summarizeReviews(updatedList);
+    await _saveJsonPref(StorageKeys.communityReviewsCache, {
+      'averageRating': cachedCommunityReviews.averageRating,
+      'totalCount': cachedCommunityReviews.totalCount,
+      'recentReviews': cachedCommunityReviews.recentReviews,
+    });
 
     if (current != null && !isOffline) {
       try {

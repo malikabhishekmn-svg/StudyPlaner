@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../constants/game_config.dart';
+import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../utils/helpers.dart';
 
@@ -28,12 +30,37 @@ class AvatarView extends StatefulWidget {
 
 class _AvatarViewState extends State<AvatarView> {
   bool _imgError = false;
+  ImageProvider? _cachedProvider;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveProvider();
+  }
 
   @override
   void didUpdateWidget(covariant AvatarView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.avatar != widget.avatar) {
+    if (oldWidget.avatar != widget.avatar ||
+        oldWidget.avatarType != widget.avatarType) {
       _imgError = false;
+      _resolveProvider();
+    }
+  }
+
+  void _resolveProvider() {
+    final showPhoto = isPhotoAvatar(widget.avatar, widget.avatarType);
+    final raw = widget.avatar;
+    if (!showPhoto || raw == null || raw.isEmpty) {
+      _cachedProvider = null;
+      return;
+    }
+
+    if (raw.startsWith('data:image')) {
+      final bytes = _decodeBase64Uri(raw);
+      _cachedProvider = bytes != null ? MemoryImage(bytes) : null;
+    } else {
+      _cachedProvider = CachedNetworkImageProvider(raw);
     }
   }
 
@@ -49,60 +76,37 @@ class _AvatarViewState extends State<AvatarView> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.watch<AppProvider>().colors;
-    final showPhoto = !_imgError && isPhotoAvatar(widget.avatar, widget.avatarType);
+    final colors = context.select<AppProvider, AppColors>((p) => p.colors);
+    final showPhoto =
+        !_imgError && _cachedProvider != null && isPhotoAvatar(widget.avatar, widget.avatarType);
     final parsed = parseIconAvatar(widget.avatar);
     final innerSize = widget.size - 4;
 
-    Widget content;
-    if (showPhoto && widget.avatar != null) {
-      if (widget.avatar!.startsWith('data:image')) {
-        final bytes = _decodeBase64Uri(widget.avatar!);
-        if (bytes != null) {
-          content = ClipOval(
-            child: Image.memory(
-              bytes,
+    final fallbackIcon = Icon(
+      resolveMdiIcon(parsed.name),
+      size: (widget.size * 0.52).roundToDouble(),
+      color: parsed.color,
+    );
+
+    final Widget content = showPhoto
+        ? ClipOval(
+            child: Image(
+              image: _cachedProvider!,
               width: innerSize,
               height: innerSize,
               fit: BoxFit.cover,
+              gaplessPlayback: true,
               errorBuilder: (_, __, ___) {
-                return Icon(
-                  resolveMdiIcon(parsed.name),
-                  size: (widget.size * 0.52).roundToDouble(),
-                  color: parsed.color,
-                );
+                if (!_imgError) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) setState(() => _imgError = true);
+                  });
+                }
+                return fallbackIcon;
               },
             ),
-          );
-        } else {
-          content = Icon(
-            resolveMdiIcon(parsed.name),
-            size: (widget.size * 0.52).roundToDouble(),
-            color: parsed.color,
-          );
-        }
-      } else {
-        content = ClipOval(
-          child: Image.network(
-            widget.avatar!,
-            width: innerSize,
-            height: innerSize,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Icon(
-              resolveMdiIcon(parsed.name),
-              size: (widget.size * 0.52).roundToDouble(),
-              color: parsed.color,
-            ),
-          ),
-        );
-      }
-    } else {
-      content = Icon(
-        resolveMdiIcon(parsed.name),
-        size: (widget.size * 0.52).roundToDouble(),
-        color: parsed.color,
-      );
-    }
+          )
+        : fallbackIcon;
 
     return SizedBox(
       width: widget.size,

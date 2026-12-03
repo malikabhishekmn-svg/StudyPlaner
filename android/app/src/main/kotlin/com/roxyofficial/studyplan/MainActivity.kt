@@ -1,6 +1,8 @@
 package com.roxyofficial.studyplan
 
+import android.content.Intent
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -9,6 +11,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val WIDGET_CHANNEL = "com.roxyofficial.studyplan/widgets"
+        private const val POMODORO_CHANNEL = "com.roxyofficial.studyplan/pomodoro"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -18,12 +21,140 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WIDGET_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "refreshAllWidgets" -> {
                         WidgetRefreshScheduler.refreshAllWidgets(applicationContext)
                         WidgetRefreshScheduler.schedule(applicationContext)
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, POMODORO_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startSession" -> {
+                        try {
+                            val mode = call.argument<String>("mode") ?: "focus"
+                            val modeLabel = call.argument<String>("modeLabel") ?: "Focus Session"
+                            val targetEndMs = call.argument<Number>("targetEndEpochMs")?.toLong() ?: 0L
+                            val durationSec = call.argument<Number>("durationSeconds")?.toInt() ?: (25 * 60)
+                            val taskTitle = call.argument<String>("taskTitle") ?: ""
+                            val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
+                            val todaySessions = call.argument<Number>("todayFocusSessions")?.toInt() ?: 0
+                            val focusMins = call.argument<Number>("focusMins")?.toInt() ?: 25
+                            val shortMins = call.argument<Number>("shortBreakMins")?.toInt() ?: 5
+                            val longMins = call.argument<Number>("longBreakMins")?.toInt() ?: 15
+
+                            PomodoroPrefsHelper.saveSessionStart(
+                                context = applicationContext,
+                                mode = mode,
+                                modeLabel = modeLabel,
+                                targetEndEpochMs = targetEndMs,
+                                durationSeconds = durationSec,
+                                taskTitle = taskTitle,
+                                soundEnabled = soundEnabled,
+                                todayFocusSessions = todaySessions,
+                                focusMins = focusMins,
+                                shortBreakMins = shortMins,
+                                longBreakMins = longMins,
+                            )
+
+                            val svcIntent = Intent(applicationContext, PomodoroForegroundService::class.java).apply {
+                                action = PomodoroForegroundService.ACTION_START
+                            }
+                            ContextCompat.startForegroundService(applicationContext, svcIntent)
+                            PomodoroAlarmScheduler.scheduleExact(applicationContext, targetEndMs)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "pauseSession" -> {
+                        try {
+                            val rem = call.argument<Number>("remainingSeconds")?.toInt() ?: 0
+                            PomodoroPrefsHelper.savePaused(applicationContext, rem, fromNotification = false)
+                            PomodoroAlarmScheduler.cancel(applicationContext)
+                            applicationContext.stopService(Intent(applicationContext, PomodoroForegroundService::class.java))
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "stopSession" -> {
+                        try {
+                            PomodoroPrefsHelper.saveStopped(applicationContext, fromNotification = false)
+                            PomodoroAlarmScheduler.cancel(applicationContext)
+                            applicationContext.stopService(Intent(applicationContext, PomodoroForegroundService::class.java))
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "triggerAlarm" -> {
+                        try {
+                            val targetEndMs = call.argument<Number>("targetEndEpochMs")?.toLong() ?: System.currentTimeMillis()
+                            val mode = call.argument<String>("mode") ?: "focus"
+                            val modeLabel = call.argument<String>("modeLabel") ?: "Focus Session"
+                            val durationSec = call.argument<Number>("durationSeconds")?.toInt() ?: (25 * 60)
+                            val taskTitle = call.argument<String>("taskTitle") ?: ""
+                            PomodoroAlarmScheduler.triggerAlarmOnce(
+                                context = applicationContext,
+                                targetEndMs = targetEndMs,
+                                mode = mode,
+                                modeLabel = modeLabel,
+                                durationSeconds = durationSec,
+                                taskTitle = taskTitle,
+                            )
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "dismissAlarm" -> {
+                        try {
+                            PomodoroPrefsHelper.markAlarmDismissed(applicationContext, "")
+                            applicationContext.stopService(Intent(applicationContext, PomodoroAlarmService::class.java))
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "updateSoundEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: true
+                        PomodoroPrefsHelper.updateSoundEnabled(applicationContext, enabled)
+                        result.success(true)
+                    }
+                    "getNativeState" -> {
+                        val s = PomodoroPrefsHelper.read(applicationContext)
+                        result.success(
+                            mapOf(
+                                "isRunning" to s.isRunning,
+                                "mode" to s.mode,
+                                "modeLabel" to s.modeLabel,
+                                "targetEndEpochMs" to s.targetEndEpochMs,
+                                "remainingSeconds" to s.remainingSeconds,
+                                "durationSeconds" to s.durationSeconds,
+                                "taskTitle" to s.taskTitle,
+                                "alarmRinging" to s.alarmRinging,
+                                "completedMode" to s.completedMode,
+                                "completedModeLabel" to s.completedModeLabel,
+                                "completedDurationSeconds" to s.completedDurationSeconds,
+                                "completedTaskTitle" to s.completedTaskTitle,
+                                "nextMode" to s.nextMode,
+                                "nextModeLabel" to s.nextModeLabel,
+                                "pendingFlutterAction" to s.pendingFlutterAction,
+                                "pendingCompletedFocusSessions" to s.pendingCompletedFocusSessions,
+                                "pendingCompletedFocusMinutes" to s.pendingCompletedFocusMinutes,
+                            )
+                        )
+                    }
+                    "clearPendingSync" -> {
+                        PomodoroPrefsHelper.clearPendingFlutterSync(applicationContext)
                         result.success(true)
                     }
                     else -> result.notImplemented()
