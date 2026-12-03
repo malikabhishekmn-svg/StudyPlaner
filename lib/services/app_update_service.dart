@@ -49,7 +49,7 @@ class AppUpdateService {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) return _normalizeVersion(info.version);
     } catch (_) {}
-    return '2.2.3';
+    return '2.2.4';
   }
 
   static Future<AppUpdateInfo?> fetchGitHubLatestRelease() async {

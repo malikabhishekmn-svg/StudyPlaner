@@ -1,7 +1,7 @@
 name: studyplan
 description: "Study Planner - A/L Exam Countdown, Study Tree, Tasks, Z-Score & Widgets"
 publish_to: 'none'
-version: 2.2.3+15
+version: 2.2.4+16
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

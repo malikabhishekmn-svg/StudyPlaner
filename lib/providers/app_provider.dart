@@ -162,7 +162,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool notificationSoundEnabled = true;
   String notificationTone = 'notify.wav';
   String themeMode = 'dark';
-  String installedAppVersion = '2.2.3';
+  String installedAppVersion = '2.2.4';
   bool checkingForUpdates = false;
 
   String focusMode = 'focus';
@@ -726,18 +726,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             allTasks = merged;
             _saveJsonPref(StorageKeys.tasksCache, merged);
 
-            for (final t in merged) {
-              if (t['completed'] == true) {
-                NotificationService.cancelTaskReminders(t['id']?.toString());
-              } else {
-                final remDate = getTaskReminderDate(t);
-                if (remDate != null &&
-                    remDate.millisecondsSinceEpoch >
-                        DateTime.now().millisecondsSinceEpoch + 5000) {
-                  NotificationService.scheduleTaskReminders(t);
-                }
-              }
-            }
+            unawaited(NotificationService.rescheduleAllActiveReminders(merged));
 
             if (userStats['totalPoints'] != null) {
               totalEarnedPoints = (userStats['totalPoints'] as num).toInt();
@@ -1699,13 +1688,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         'taskId': taskId,
         'payload': patch,
       });
-      if (existing != null) {
-        await NotificationService.scheduleTaskReminders(
-          {...existing, ...patch},
-          null,
-          reminderAt != null && reminderAt.isNotEmpty,
-        );
-      }
+      await NotificationService.scheduleTaskReminders(
+        {...?existing, 'id': taskId, ...patch},
+        null,
+        reminderAt != null && reminderAt.isNotEmpty,
+      );
       notifyListeners();
       _syncWidgetsNow();
       showToast('Updated offline. Will sync when online.', type: 'info');
@@ -1724,13 +1711,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       await _saveJsonPref(StorageKeys.tasksCache, allTasks);
       notifyListeners();
       await _syncWidgetsAsync();
-      if (existing != null) {
-        await NotificationService.scheduleTaskReminders(
-          {...existing, ...patch},
-          null,
-          reminderAt != null && reminderAt.isNotEmpty,
-        );
-      }
+      await NotificationService.scheduleTaskReminders(
+        {...?existing, 'id': taskId, ...patch},
+        null,
+        reminderAt != null && reminderAt.isNotEmpty,
+      );
       showToast('Task updated!', type: 'success');
     } catch (err) {
       if (_isNetworkFailure(err)) {
@@ -3110,7 +3095,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.2.3',
+      'appVersion': '2.2.4',
       'updatedAt': nowIso,
     };
 

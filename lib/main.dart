@@ -8,6 +8,7 @@ import 'constants/theme.dart';
 import 'firebase_options.dart';
 import 'providers/app_provider.dart';
 import 'services/app_update_service.dart';
+import 'services/notification_service.dart';
 import 'services/tutorial_service.dart';
 import 'screens/auth_screen.dart';
 import 'screens/calendar_screen.dart';
@@ -35,6 +36,7 @@ Future<void> main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+  await NotificationService.ensureNotificationSetup();
   runApp(
     ChangeNotifierProvider(
       create: (_) => AppProvider(),

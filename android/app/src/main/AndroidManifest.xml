@@ -81,6 +81,19 @@
             </intent-filter>
         </receiver>
 
+        <!-- Exact Task Reminder AlarmClock Receiver -->
+        <receiver
+            android:name=".TaskReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.roxyofficial.studyplan.ACTION_TASK_REMINDER" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
         <!-- 3 Android Home Screen Widgets -->
         <receiver
             android:name=".TasksWidgetProvider"

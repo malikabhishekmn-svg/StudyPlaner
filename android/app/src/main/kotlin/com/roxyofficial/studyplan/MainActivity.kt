@@ -12,11 +12,13 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val WIDGET_CHANNEL = "com.roxyofficial.studyplan/widgets"
         private const val POMODORO_CHANNEL = "com.roxyofficial.studyplan/pomodoro"
+        private const val TASK_REMINDER_CHANNEL = "com.roxyofficial.studyplan/task_reminders"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WidgetRefreshScheduler.schedule(this)
+        TaskReminderScheduler.rescheduleAll(this)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -156,6 +158,59 @@ class MainActivity : FlutterActivity() {
                     "clearPendingSync" -> {
                         PomodoroPrefsHelper.clearPendingFlutterSync(applicationContext)
                         result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TASK_REMINDER_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "scheduleTaskReminder" -> {
+                        try {
+                            val notifId = call.argument<Number>("notifId")?.toInt() ?: 0
+                            val taskId = call.argument<String>("taskId") ?: ""
+                            val title = call.argument<String>("title") ?: "Study Task"
+                            val className = call.argument<String>("className") ?: ""
+                            val notes = call.argument<String>("notes") ?: ""
+                            val dueDisplay = call.argument<String>("dueDisplay") ?: ""
+                            val triggerAtMs = call.argument<Number>("triggerAtEpochMs")?.toLong() ?: 0L
+                            val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
+
+                            val safeNotifId = if (notifId != 0) notifId else ((taskId.hashCode() and 0x7FFFFFFF).let { if (it == 0) 1 else it })
+                            TaskReminderScheduler.schedule(
+                                context = applicationContext,
+                                notifId = safeNotifId,
+                                taskId = taskId,
+                                title = title,
+                                className = className,
+                                notes = notes,
+                                dueDisplay = dueDisplay,
+                                triggerAtEpochMs = triggerAtMs,
+                                soundEnabled = soundEnabled,
+                            )
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "cancelTaskReminder" -> {
+                        try {
+                            val notifId = call.argument<Number>("notifId")?.toInt() ?: 0
+                            val taskId = call.argument<String>("taskId")
+                            TaskReminderScheduler.cancel(applicationContext, notifId, taskId)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "rescheduleTaskReminders" -> {
+                        try {
+                            TaskReminderScheduler.rescheduleAll(applicationContext)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
                     }
                     else -> result.notImplemented()
                 }

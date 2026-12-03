@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -77,6 +78,8 @@ const List<String> _eveningQuotes = [
 class NotificationService {
   static final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
+  static const MethodChannel _taskReminderChannel =
+      MethodChannel('com.roxyofficial.studyplan/task_reminders');
   static bool _initialized = false;
   static bool _tzInitialized = false;
 
@@ -153,19 +156,44 @@ class NotificationService {
     }
   }
 
+  static int taskNotificationId(String taskId) {
+    final positive = taskId.hashCode & 0x7FFFFFFF;
+    return positive == 0 ? 1 : positive;
+  }
+
+  static Future<void> ensureTimeZoneInitialized() async {
+    if (kIsWeb || _tzInitialized) return;
+    tz.initializeTimeZones();
+    const Map<String, String> aliasMap = {
+      'Asia/Calcutta': 'Asia/Kolkata',
+      'UTC': 'Asia/Colombo',
+      'Etc/UTC': 'Asia/Colombo',
+      'GMT': 'Asia/Colombo',
+    };
+    bool setOk = false;
+    try {
+      final rawTz = (await FlutterTimezone.getLocalTimezone()).trim();
+      final candidate = aliasMap[rawTz] ?? rawTz;
+      if (candidate.isNotEmpty) {
+        tz.setLocalLocation(tz.getLocation(candidate));
+        setOk = true;
+      }
+    } catch (_) {
+      setOk = false;
+    }
+
+    if (!setOk) {
+      try {
+        tz.setLocalLocation(tz.getLocation('Asia/Colombo'));
+      } catch (_) {}
+    }
+    _tzInitialized = true;
+  }
+
   static Future<bool> ensureNotificationSetup() async {
     if (kIsWeb) return false;
     try {
-      if (!_tzInitialized) {
-        tz.initializeTimeZones();
-        try {
-          final String localTzName = await FlutterTimezone.getLocalTimezone();
-          if (localTzName.isNotEmpty) {
-            tz.setLocalLocation(tz.getLocation(localTzName));
-          }
-        } catch (_) {}
-        _tzInitialized = true;
-      }
+      await ensureTimeZoneInitialized();
 
       if (!_initialized) {
         const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -392,7 +420,13 @@ class NotificationService {
 
   static Future<void> cancelTaskReminders(String? taskId) async {
     if (kIsWeb || taskId == null || taskId.isEmpty) return;
+    final deterministicId = taskNotificationId(taskId);
+    final legacyId = _idFromKey('task_$taskId');
     try {
+      await _plugin.cancel(deterministicId).catchError((_) {});
+      if (legacyId != deterministicId) {
+        await _plugin.cancel(legacyId).catchError((_) {});
+      }
       final map = await _getTaskNotifMap();
       final ids = map[taskId];
       if (ids != null) {
@@ -401,6 +435,12 @@ class NotificationService {
         }
         map.remove(taskId);
         await _saveTaskNotifMap(map);
+      }
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        await _taskReminderChannel.invokeMethod('cancelTaskReminder', {
+          'notifId': deterministicId,
+          'taskId': taskId,
+        }).catchError((_) => null);
       }
     } catch (_) {}
   }
@@ -419,7 +459,7 @@ class NotificationService {
     if (reminderDate == null) return;
 
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    if (reminderDate.millisecondsSinceEpoch <= nowMs + 5000) return;
+    if (reminderDate.millisecondsSinceEpoch <= nowMs + 1000) return;
 
     final granted = await ensureNotificationSetup();
     if (!granted) return;
@@ -435,9 +475,11 @@ class NotificationService {
 
     final className = task['className']?.toString() ?? '';
     final deadline = task['deadline']?.toString() ?? '';
+    final notes = task['notes']?.toString().trim() ?? '';
     final title = task['title']?.toString() ?? 'Study Task';
     final classTag = className.isNotEmpty ? ' ($className)' : '';
-    final dueTag = deadline.isNotEmpty ? ' • Due ${formatDateDisplay(deadline)}' : '';
+    final dueDisplay = deadline.isNotEmpty ? formatDateDisplay(deadline) : '';
+    final dueTag = dueDisplay.isNotEmpty ? ' • Due $dueDisplay' : '';
 
     bool exactAllowed = false;
     try {
@@ -451,8 +493,16 @@ class NotificationService {
       exactAllowed = false;
     }
 
-    final notifId = _idFromKey('task_$taskId');
-    final scheduledAt = tz.TZDateTime.from(reminderDate, tz.local);
+    final notifId = taskNotificationId(taskId);
+    final scheduledAt = tz.TZDateTime(
+      tz.local,
+      reminderDate.year,
+      reminderDate.month,
+      reminderDate.day,
+      reminderDate.hour,
+      reminderDate.minute,
+      reminderDate.second,
+    );
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
         channelId,
@@ -469,10 +519,24 @@ class NotificationService {
     );
     final payload = jsonEncode({'taskId': taskId, 'type': 'task-reminder'});
 
+    // Schedule MIUI-proof native AlarmManager.setAlarmClock backup
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      await _taskReminderChannel.invokeMethod('scheduleTaskReminder', {
+        'notifId': notifId,
+        'taskId': taskId,
+        'title': title,
+        'className': className,
+        'notes': notes,
+        'dueDisplay': dueDisplay,
+        'triggerAtEpochMs': reminderDate.millisecondsSinceEpoch,
+        'soundEnabled': soundEnabled,
+      }).catchError((_) => null);
+    }
+
     try {
       await _plugin.zonedSchedule(
         notifId,
-        'Study Task Reminder',
+        'Study Reminder: $title',
         '"$title"$classTag$dueTag',
         scheduledAt,
         details,
@@ -492,7 +556,7 @@ class NotificationService {
         try {
           await _plugin.zonedSchedule(
             notifId,
-            'Study Task Reminder',
+            'Study Reminder: $title',
             '"$title"$classTag$dueTag',
             scheduledAt,
             details,
@@ -515,13 +579,21 @@ class NotificationService {
     List<Map<String, dynamic>> allTasks,
   ) async {
     if (kIsWeb) return;
+    await ensureNotificationSetup();
     for (final t in allTasks) {
-      if (t['completed'] == true) continue;
+      final tid = t['id']?.toString();
+      if (tid == null || tid.isEmpty) continue;
+      if (t['completed'] == true) {
+        await cancelTaskReminders(tid);
+        continue;
+      }
       final remDate = getTaskReminderDate(t);
       if (remDate != null &&
           remDate.millisecondsSinceEpoch >
-              DateTime.now().millisecondsSinceEpoch + 5000) {
+              DateTime.now().millisecondsSinceEpoch + 1000) {
         await scheduleTaskReminders(t);
+      } else {
+        await cancelTaskReminders(tid);
       }
     }
   }
