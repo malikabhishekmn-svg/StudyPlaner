@@ -1,20 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widget_calendar_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent"
+    android:forceDarkAllowed="false"
+    android:padding="0dp"
+    tools:targetApi="q">
 
     <ImageView
         android:id="@+id/widget_bg_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="@android:color/transparent"
         android:contentDescription="Widget background"
+        android:forceDarkAllowed="false"
         android:scaleType="fitXY"
         android:src="@drawable/widget_bg_amoled" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="@android:color/transparent"
+        android:forceDarkAllowed="false"
         android:orientation="vertical"
         android:padding="13dp">
 
@@ -75,6 +84,7 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:background="@drawable/widget_card_bg"
+            android:forceDarkAllowed="false"
             android:orientation="vertical"
             android:paddingLeft="6dp"
             android:paddingTop="5dp"

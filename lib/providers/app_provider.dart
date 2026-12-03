@@ -502,7 +502,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _listenVersionCheck() async {
-    String currentVersion = '2.2.0';
+    String currentVersion = '2.2.1';
     try {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) {
@@ -2703,7 +2703,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.2.0',
+      'appVersion': '2.2.1',
       'updatedAt': nowIso,
     };
 
