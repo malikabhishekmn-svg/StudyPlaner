@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -12,6 +14,8 @@ const String _dailyMotivIdsKey = 'studyPlannerDailyMotivationIds';
 const String _examAlertIdsKey = 'studyPlannerExamAlertIds';
 const String notificationToneKey = 'studyPlannerNotificationTone';
 const String notificationSoundEnabledKey = 'studyPlannerNotificationSoundEnabled';
+const String taskDefaultChannelId = 'task_reminders_default_v2';
+const String taskDefaultChannelName = 'Study Task Reminders';
 
 class NotificationToneMeta {
   final String id;
@@ -130,11 +134,36 @@ class NotificationService {
     return valid;
   }
 
+  static Future<bool> requestReminderPermissions({bool askExactAlarm = false}) async {
+    if (kIsWeb) return false;
+    try {
+      var notifStatus = await Permission.notification.status;
+      if (!notifStatus.isGranted) {
+        notifStatus = await Permission.notification.request();
+      }
+      if (askExactAlarm && defaultTargetPlatform == TargetPlatform.android) {
+        final exactStatus = await Permission.scheduleExactAlarm.status;
+        if (!exactStatus.isGranted) {
+          await Permission.scheduleExactAlarm.request();
+        }
+      }
+      return notifStatus.isGranted;
+    } catch (_) {
+      return true;
+    }
+  }
+
   static Future<bool> ensureNotificationSetup() async {
     if (kIsWeb) return false;
     try {
       if (!_tzInitialized) {
         tz.initializeTimeZones();
+        try {
+          final String localTzName = await FlutterTimezone.getLocalTimezone();
+          if (localTzName.isNotEmpty) {
+            tz.setLocalLocation(tz.getLocation(localTzName));
+          }
+        } catch (_) {}
         _tzInitialized = true;
       }
 
@@ -157,6 +186,21 @@ class NotificationService {
                 AndroidFlutterLocalNotificationsPlugin>();
         if (androidPlugin != null) {
           await androidPlugin.requestNotificationsPermission();
+
+          // High-importance task reminder channel using phone's system default notification sound
+          await androidPlugin.createNotificationChannel(
+            AndroidNotificationChannel(
+              taskDefaultChannelId,
+              taskDefaultChannelName,
+              importance: Importance.max,
+              playSound: true,
+              sound: null,
+              enableVibration: true,
+              vibrationPattern: Int64List.fromList([0, 250, 120, 250]),
+              enableLights: true,
+              ledColor: const Color(0xFF3B82F6),
+            ),
+          );
 
           for (final tone in notificationTones) {
             final studyChannelId = tone.id == 'notify.wav'
@@ -364,6 +408,7 @@ class NotificationService {
   static Future<void> scheduleTaskReminders(
     Map<String, dynamic> task, [
     String? explicitToneId,
+    bool askExactPermission = false,
   ]) async {
     final taskId = task['id']?.toString();
     if (kIsWeb || taskId == null || taskId.isEmpty) return;
@@ -379,16 +424,14 @@ class NotificationService {
     final granted = await ensureNotificationSetup();
     if (!granted) return;
 
-    final toneId = explicitToneId != null
-        ? getToneMeta(explicitToneId).id
-        : await getSelectedNotificationTone();
-    final tone = getToneMeta(toneId);
+    if (askExactPermission) {
+      await requestReminderPermissions(askExactAlarm: true);
+    }
+
     final soundEnabled = await isNotificationSoundEnabled();
-    final channelId = getChannelForTone(
-      'study_reminders',
-      toneId,
-      soundEnabled: soundEnabled,
-    );
+    final channelId = soundEnabled ? taskDefaultChannelId : 'study_reminders_silent';
+    final channelName =
+        soundEnabled ? taskDefaultChannelName : 'Study Reminders (Silent)';
 
     final className = task['className']?.toString() ?? '';
     final deadline = task['deadline']?.toString() ?? '';
@@ -396,45 +439,124 @@ class NotificationService {
     final classTag = className.isNotEmpty ? ' ($className)' : '';
     final dueTag = deadline.isNotEmpty ? ' • Due ${formatDateDisplay(deadline)}' : '';
 
+    bool exactAllowed = false;
     try {
-      final notifId = _idFromKey('task_$taskId');
-      final scheduledAt = tz.TZDateTime.from(reminderDate, tz.local);
+      exactAllowed = await Permission.scheduleExactAlarm.isGranted;
+      if (!exactAllowed) {
+        final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+        exactAllowed = await androidPlugin?.canScheduleExactNotifications() ?? false;
+      }
+    } catch (_) {
+      exactAllowed = false;
+    }
+
+    final notifId = _idFromKey('task_$taskId');
+    final scheduledAt = tz.TZDateTime.from(reminderDate, tz.local);
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        channelId,
+        channelName,
+        importance: Importance.max,
+        priority: Priority.high,
+        playSound: soundEnabled,
+        sound: null, // System default notification sound
+        enableVibration: true,
+      ),
+      iOS: DarwinNotificationDetails(
+        presentSound: soundEnabled,
+      ),
+    );
+    final payload = jsonEncode({'taskId': taskId, 'type': 'task-reminder'});
+
+    try {
       await _plugin.zonedSchedule(
         notifId,
         'Study Task Reminder',
         '"$title"$classTag$dueTag',
         scheduledAt,
-        NotificationDetails(
-          android: AndroidNotificationDetails(
-            channelId,
-            !soundEnabled
-                ? 'Study Reminders (Silent)'
-                : (tone.id == 'notify.wav'
-                    ? 'Study Reminders'
-                    : 'Study Reminders (${tone.label})'),
-            importance: Importance.high,
-            priority: Priority.high,
-            playSound: soundEnabled,
-            sound: soundEnabled
-                ? RawResourceAndroidNotificationSound(tone.rawName)
-                : null,
-          ),
-          iOS: DarwinNotificationDetails(
-            presentSound: soundEnabled,
-            sound: soundEnabled ? tone.id : null,
-          ),
-        ),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        details,
+        androidScheduleMode: exactAllowed
+            ? AndroidScheduleMode.exactAllowWhileIdle
+            : AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
-        payload: jsonEncode({'taskId': taskId, 'type': 'task-reminder'}),
+        payload: payload,
       );
 
       final map = await _getTaskNotifMap();
       map[taskId] = [notifId];
       await _saveTaskNotifMap(map);
     } catch (e) {
+      if (exactAllowed) {
+        try {
+          await _plugin.zonedSchedule(
+            notifId,
+            'Study Task Reminder',
+            '"$title"$classTag$dueTag',
+            scheduledAt,
+            details,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+            payload: payload,
+          );
+          final map = await _getTaskNotifMap();
+          map[taskId] = [notifId];
+          await _saveTaskNotifMap(map);
+          return;
+        } catch (_) {}
+      }
       debugPrint('Schedule task reminder failed: $e');
+    }
+  }
+
+  static Future<void> rescheduleAllActiveReminders(
+    List<Map<String, dynamic>> allTasks,
+  ) async {
+    if (kIsWeb) return;
+    for (final t in allTasks) {
+      if (t['completed'] == true) continue;
+      final remDate = getTaskReminderDate(t);
+      if (remDate != null &&
+          remDate.millisecondsSinceEpoch >
+              DateTime.now().millisecondsSinceEpoch + 5000) {
+        await scheduleTaskReminders(t);
+      }
+    }
+  }
+
+  static Future<bool> sendTestNotification() async {
+    if (kIsWeb) return false;
+    try {
+      final setupOk = await ensureNotificationSetup();
+      if (!setupOk) return false;
+      await requestReminderPermissions(askExactAlarm: true);
+      final soundEnabled = await isNotificationSoundEnabled();
+      await _plugin.show(
+        900999,
+        'StudyPlaner Test Reminder',
+        soundEnabled
+            ? 'Task reminder notifications & default sound are active!'
+            : 'Notification delivered (currently muted in Settings).',
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            soundEnabled ? taskDefaultChannelId : 'study_reminders_silent',
+            soundEnabled ? taskDefaultChannelName : 'Study Reminders (Silent)',
+            importance: Importance.max,
+            priority: Priority.high,
+            playSound: soundEnabled,
+            sound: null,
+            enableVibration: true,
+          ),
+          iOS: DarwinNotificationDetails(presentSound: soundEnabled),
+        ),
+        payload: jsonEncode({'type': 'test-notification'}),
+      );
+      return true;
+    } catch (e) {
+      debugPrint('Test notification failed: $e');
+      return false;
     }
   }
 

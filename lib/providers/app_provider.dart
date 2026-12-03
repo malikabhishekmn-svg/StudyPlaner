@@ -16,10 +16,13 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/game_config.dart';
 import '../constants/theme.dart';
+import '../services/app_update_service.dart';
 import '../services/notification_service.dart';
 import '../services/widget_service.dart';
 import '../utils/helpers.dart';
 import '../utils/study_tree.dart';
+
+export '../services/app_update_service.dart' show AppUpdateInfo;
 
 class StorageKeys {
   static const String tasksCache = 'studyPlannerTasks';
@@ -76,20 +79,6 @@ class ConfirmOptions {
     this.cancelText = 'Cancel',
     this.danger = false,
     this.onConfirm,
-  });
-}
-
-class AppUpdateInfo {
-  final String latestVersion;
-  final String downloadUrl;
-  final String releaseNotes;
-  final bool forceUpdate;
-
-  const AppUpdateInfo({
-    required this.latestVersion,
-    required this.downloadUrl,
-    required this.releaseNotes,
-    required this.forceUpdate,
   });
 }
 
@@ -173,6 +162,8 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool notificationSoundEnabled = true;
   String notificationTone = 'notify.wav';
   String themeMode = 'dark';
+  String installedAppVersion = '2.2.3';
+  bool checkingForUpdates = false;
 
   String focusMode = 'focus';
   int focusCustomFocusMins = 25;
@@ -237,7 +228,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _statsSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _newsSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _versionSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _updateDocSub;
   StreamSubscription<List<ConnectivityResult>>? _netSub;
+  AppUpdateInfo? _firestoreVersionCandidate;
+  AppUpdateInfo? _firestoreUpdateCandidate;
 
   AppColors get colors => AppColors.fromMode(themeMode);
   bool get isAdmin => user?.email != null && user!.email == adminEmail;
@@ -273,6 +267,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     await WidgetService.initialize();
     await _loadPersistedPreferences();
     await _loadCachedStudyDataForStartup();
+    await NotificationService.requestReminderPermissions(askExactAlarm: false);
+    if (allTasks.isNotEmpty) {
+      unawaited(NotificationService.rescheduleAllActiveReminders(allTasks));
+    }
     _syncWidgetsNow();
     _listenConnectivity();
     _listenVersionCheck();
@@ -313,6 +311,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     _cleanupUserListeners();
     _authSub?.cancel();
     _versionSub?.cancel();
+    _updateDocSub?.cancel();
     _netSub?.cancel();
     super.dispose();
   }
@@ -361,6 +360,9 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       await _syncFromNativePomodoroState();
       notifyListeners();
       _syncWidgetsNow();
+      if (allTasks.isNotEmpty) {
+        unawaited(NotificationService.rescheduleAllActiveReminders(allTasks));
+      }
       if (examDate != null && examDate!.isNotEmpty) {
         unawaited(NotificationService.scheduleExamAlerts(examDate));
       }
@@ -531,50 +533,110 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  AppUpdateInfo? _parseFirestoreUpdateDoc(Map<String, dynamic>? data) {
+    if (data == null) return null;
+    final latestVersion =
+        (data['latestVersion'] ?? data['latest_version'] ?? data['version'] ?? '')
+            .toString()
+            .trim()
+            .replaceFirst(RegExp(r'^[vV]'), '');
+    final downloadUrl =
+        (data['downloadUrl'] ?? data['download_url'] ?? data['apkUrl'] ?? '')
+            .toString()
+            .trim();
+    if (latestVersion.isEmpty || downloadUrl.isEmpty) return null;
+    return AppUpdateInfo(
+      latestVersion: latestVersion,
+      downloadUrl: downloadUrl,
+      releaseNotes:
+          (data['releaseNotes'] ?? data['release_notes'] ?? '').toString().trim(),
+      forceUpdate: data['forceUpdate'] == true || data['force_update'] == true,
+      source: 'firestore',
+    );
+  }
+
+  AppUpdateInfo? _bestFirestoreCandidate() {
+    final a = _firestoreUpdateCandidate;
+    final b = _firestoreVersionCandidate;
+    if (a == null) return b;
+    if (b == null) return a;
+    return compareSemver(a.latestVersion, b.latestVersion) >= 0 ? a : b;
+  }
+
+  Future<void> _refreshAvailableUpdate() async {
+    final detected = await AppUpdateService.checkForUpdate(
+      firestoreCandidate: _bestFirestoreCandidate(),
+    );
+    updateInfo = detected;
+    notifyListeners();
+
+    if (detected != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final notifiedVersion = prefs.getString(StorageKeys.notifiedUpdateVersion);
+        if (notifiedVersion != detected.latestVersion) {
+          await prefs.setString(
+            StorageKeys.notifiedUpdateVersion,
+            detected.latestVersion,
+          );
+          await NotificationService.sendAppUpdateNotification(
+            latestVersion: detected.latestVersion,
+            releaseNotes: detected.releaseNotes,
+          );
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<AppUpdateInfo?> checkForUpdatesManually() async {
+    checkingForUpdates = true;
+    notifyListeners();
+    try {
+      await _refreshAvailableUpdate();
+      return updateInfo;
+    } finally {
+      checkingForUpdates = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> sendTestReminderNotification() async {
+    final ok = await NotificationService.sendTestNotification();
+    if (ok) {
+      showToast('Test notification sent! Check your status bar.', type: 'success');
+    } else {
+      showToast(
+        'Please allow notification permission in system settings.',
+        type: 'error',
+      );
+    }
+    return ok;
+  }
+
   Future<void> _listenVersionCheck() async {
-    String currentVersion = '2.2.2';
     try {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) {
-        currentVersion = info.version;
+        installedAppVersion = info.version;
       }
     } catch (_) {}
 
+    unawaited(_refreshAvailableUpdate());
+
+    _updateDocSub = _db.collection('app_config').doc('update').snapshots().listen(
+      (snap) {
+        _firestoreUpdateCandidate =
+            snap.exists ? _parseFirestoreUpdateDoc(snap.data()) : null;
+        unawaited(_refreshAvailableUpdate());
+      },
+      onError: (_) {},
+    );
+
     _versionSub = _db.collection('app_config').doc('version').snapshots().listen(
-      (snap) async {
-        if (!snap.exists || snap.data() == null) {
-          updateInfo = null;
-          notifyListeners();
-          return;
-        }
-        final data = snap.data()!;
-        final latestVersion = (data['latestVersion']?.toString() ?? '').trim();
-        if (latestVersion.isEmpty || compareSemver(currentVersion, latestVersion) >= 0) {
-          updateInfo = null;
-          notifyListeners();
-          return;
-        }
-
-        final nextUpdate = AppUpdateInfo(
-          latestVersion: latestVersion,
-          downloadUrl: data['downloadUrl']?.toString() ?? '',
-          releaseNotes: data['releaseNotes']?.toString() ?? '',
-          forceUpdate: data['forceUpdate'] == true,
-        );
-        updateInfo = nextUpdate;
-        notifyListeners();
-
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          final notifiedVersion = prefs.getString(StorageKeys.notifiedUpdateVersion);
-          if (notifiedVersion != latestVersion) {
-            await prefs.setString(StorageKeys.notifiedUpdateVersion, latestVersion);
-            await NotificationService.sendAppUpdateNotification(
-              latestVersion: latestVersion,
-              releaseNotes: nextUpdate.releaseNotes,
-            );
-          }
-        } catch (_) {}
+      (snap) {
+        _firestoreVersionCandidate =
+            snap.exists ? _parseFirestoreUpdateDoc(snap.data()) : null;
+        unawaited(_refreshAvailableUpdate());
       },
       onError: (_) {},
     );
@@ -1563,7 +1625,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         'tempId': tempId,
         'payload': payload,
       });
-      await NotificationService.scheduleTaskReminders(localTask);
+      await NotificationService.scheduleTaskReminders(
+        localTask,
+        null,
+        reminderAt != null && reminderAt.isNotEmpty,
+      );
       notifyListeners();
       _syncWidgetsNow();
       showToast('Task saved offline. Will sync automatically.', type: 'task-added');
@@ -1580,7 +1646,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         await _saveJsonPref(StorageKeys.tasksCache, allTasks);
         notifyListeners();
       }
-      await NotificationService.scheduleTaskReminders(addedTask);
+      await NotificationService.scheduleTaskReminders(
+        addedTask,
+        null,
+        reminderAt != null && reminderAt.isNotEmpty,
+      );
       await _syncWidgetsAsync();
       showToast('Task added to your study plan!', type: 'task-added');
       return true;
@@ -1630,7 +1700,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         'payload': patch,
       });
       if (existing != null) {
-        await NotificationService.scheduleTaskReminders({...existing, ...patch});
+        await NotificationService.scheduleTaskReminders(
+          {...existing, ...patch},
+          null,
+          reminderAt != null && reminderAt.isNotEmpty,
+        );
       }
       notifyListeners();
       _syncWidgetsNow();
@@ -1651,7 +1725,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       await _syncWidgetsAsync();
       if (existing != null) {
-        await NotificationService.scheduleTaskReminders({...existing, ...patch});
+        await NotificationService.scheduleTaskReminders(
+          {...existing, ...patch},
+          null,
+          reminderAt != null && reminderAt.isNotEmpty,
+        );
       }
       showToast('Task updated!', type: 'success');
     } catch (err) {
@@ -3032,7 +3110,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.2.2',
+      'appVersion': '2.2.3',
       'updatedAt': nowIso,
     };
 

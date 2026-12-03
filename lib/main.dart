@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'constants/theme.dart';
 import 'firebase_options.dart';
 import 'providers/app_provider.dart';
+import 'services/app_update_service.dart';
 import 'services/tutorial_service.dart';
 import 'screens/auth_screen.dart';
 import 'screens/calendar_screen.dart';
@@ -21,6 +22,7 @@ import 'screens/thank_you_screen.dart';
 import 'screens/uni_selector_screen.dart';
 import 'widgets/add_task_wizard_modal.dart';
 import 'widgets/app_drawer.dart';
+import 'widgets/app_update_modal.dart';
 import 'widgets/avatar_view.dart';
 import 'widgets/coach_marks_overlay.dart';
 import 'widgets/confirm_modal.dart';
@@ -199,6 +201,27 @@ class _MainShellState extends State<_MainShell> {
             setState(() => _showCoachMarks = true);
           }
         });
+      }
+
+      if (!mounted) return;
+      final app = context.read<AppProvider>();
+      final update =
+          app.updateInfo ?? await AppUpdateService.checkForUpdate();
+      if (update != null && mounted) {
+        final dismissedVer = prefs.getString('dismissed_update_version');
+        if (update.forceUpdate || dismissedVer != update.latestVersion) {
+          await AppUpdateModal.show(
+            context,
+            info: update,
+            installedVersion: app.installedAppVersion,
+          );
+          if (!update.forceUpdate) {
+            await prefs.setString(
+              'dismissed_update_version',
+              update.latestVersion,
+            );
+          }
+        }
       }
     } catch (_) {}
   }

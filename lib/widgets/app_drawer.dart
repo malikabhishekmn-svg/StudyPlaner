@@ -6,6 +6,7 @@ import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../screens/tutorial_video_screen.dart';
 import '../screens/widget_settings_screen.dart';
+import 'app_update_modal.dart';
 import 'profile_modals.dart';
 import 'reviews_modal.dart';
 
@@ -91,7 +92,7 @@ class AppDrawer extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              'v2.2.2',
+                              'v2.2.3',
                               style: TextStyle(
                                 color: colors.textMuted,
                                 fontSize: 11,
@@ -253,6 +254,45 @@ class AppDrawer extends StatelessWidget {
                     onTap: () {
                       Navigator.of(context).pop();
                       ReviewsModal.show(context);
+                    },
+                  ),
+                  _DrawerNavItem(
+                    icon: LucideIcons.bellRing,
+                    title: 'Test Notification',
+                    subtitle: 'Verify sound & alerts',
+                    colors: colors,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      app.sendTestReminderNotification();
+                    },
+                  ),
+                  _DrawerNavItem(
+                    icon: LucideIcons.downloadCloud,
+                    title: 'Check for Updates',
+                    subtitle: app.checkingForUpdates
+                        ? 'Checking latest release...'
+                        : (app.updateInfo != null
+                            ? 'v${app.updateInfo!.latestVersion} available'
+                            : 'Installed: v${app.installedAppVersion}'),
+                    colors: colors,
+                    onTap: () async {
+                      final rootContext = Navigator.of(context).context;
+                      Navigator.of(context).pop();
+                      app.showToast('Checking for updates...', type: 'info');
+                      final latest = await app.checkForUpdatesManually();
+                      if (!rootContext.mounted) return;
+                      if (latest != null) {
+                        await AppUpdateModal.show(
+                          rootContext,
+                          info: latest,
+                          installedVersion: app.installedAppVersion,
+                        );
+                      } else {
+                        app.showToast(
+                          'You are on the latest version (v${app.installedAppVersion}).',
+                          type: 'success',
+                        );
+                      }
                     },
                   ),
                 ],

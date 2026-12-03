@@ -3,9 +3,15 @@ name: Build Android Release APK
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
+  release:
+    types: [ published ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -73,9 +79,22 @@ jobs:
         run: |
           keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk
 
+      - name: Prepare versioned APK
+        run: |
+          APP_VER=$(grep '^version:' pubspec.yaml | head -n1 | sed 's/version:[[:space:]]*//' | cut -d'+' -f1)
+          cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/StudyPlaner-v${APP_VER}.apk"
+          echo "APP_VER=${APP_VER}" >> "$GITHUB_ENV"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: studyplan-v2.2.0-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: studyplan-v${{ env.APP_VER }}-release-apk
+          path: build/app/outputs/flutter-apk/StudyPlaner-v${{ env.APP_VER }}.apk
           retention-days: 30
+
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/app/outputs/flutter-apk/StudyPlaner-v${{ env.APP_VER }}.apk
+          generate_release_notes: true

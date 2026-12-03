@@ -2,29 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
+import 'app_update_modal.dart';
 
 class UpdateBanner extends StatelessWidget {
   const UpdateBanner({super.key});
 
-  Future<void> _handleDownload(BuildContext context, String url) async {
+  Future<void> _handleOpenUpdate(BuildContext context, AppUpdateInfo info) async {
     final app = context.read<AppProvider>();
-    if (url.trim().isEmpty) {
-      app.showToast('Download link is not available yet.', type: 'error');
-      return;
-    }
-    try {
-      final uri = Uri.parse(url.trim());
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        app.showToast('Cannot open update link.', type: 'error');
-      }
-    } catch (err) {
-      app.showToast('Failed to open link: $err', type: 'error');
-    }
+    await AppUpdateModal.show(
+      context,
+      info: info,
+      installedVersion: app.installedAppVersion,
+    );
   }
 
   @override
@@ -136,7 +127,7 @@ class UpdateBanner extends StatelessWidget {
           Row(
             children: [
               ElevatedButton.icon(
-                onPressed: () => _handleDownload(context, info.downloadUrl),
+                onPressed: () => _handleOpenUpdate(context, info),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.white,
                   foregroundColor: const Color(0xFF1D4ED8),
@@ -149,7 +140,7 @@ class UpdateBanner extends StatelessWidget {
                 ),
                 icon: const Icon(LucideIcons.download, size: 14, color: Color(0xFF1D4ED8)),
                 label: const Text(
-                  'Download Update',
+                  'Update Now',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
                 ),
               ),

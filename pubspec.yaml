@@ -1,7 +1,7 @@
 name: studyplan
 description: "Study Planner - A/L Exam Countdown, Study Tree, Tasks, Z-Score & Widgets"
 publish_to: 'none'
-version: 2.2.2+14
+version: 2.2.3+15
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -18,7 +18,11 @@ dependencies:
   connectivity_plus: ^6.0.3
   fl_chart: ^0.68.0
   flutter_local_notifications: ^17.2.2
+  flutter_timezone: ^1.0.8
+  permission_handler: ^11.3.1
   timezone: ^0.9.4
+  dio: ^5.4.3+1
+  open_filex: ^4.4.0
   audioplayers: ^6.0.0
   home_widget: ^0.5.0
   package_info_plus: ^8.0.0

@@ -451,6 +451,15 @@ class ProfileScreen extends StatelessWidget {
                   colors: colors,
                 ),
                 _ActionMenuRow(
+                  icon: LucideIcons.bellRing,
+                  title: 'Test Notification',
+                  desc: 'Send a sample reminder using your phone notification sound',
+                  trailingIcon: LucideIcons.chevronRight,
+                  trailingColor: colors.green,
+                  onTap: () => app.sendTestReminderNotification(),
+                  colors: colors,
+                ),
+                _ActionMenuRow(
                   icon: MdiIcons.cloudSyncOutline,
                   title: 'Offline Sync Queue',
                   desc: app.isSyncing
