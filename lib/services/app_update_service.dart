@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:open_filex/open_filex.dart';
@@ -49,7 +50,24 @@ class AppUpdateService {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) return _normalizeVersion(info.version);
     } catch (_) {}
-    return '2.2.6';
+    return '2.2.7';
+  }
+
+  static Future<bool> _deviceSupportsArm64() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return true;
+    }
+    try {
+      final androidInfo = await DeviceInfoPlugin().androidInfo;
+      if (androidInfo.supportedAbis.isNotEmpty) {
+        return androidInfo.supportedAbis.any(
+          (abi) => abi.toLowerCase().contains('arm64-v8a'),
+        );
+      }
+    } catch (_) {}
+
+    final platformVer = Platform.version.toLowerCase();
+    return platformVer.contains('arm64') || platformVer.contains('aarch64');
   }
 
   static Future<AppUpdateInfo?> fetchGitHubLatestRelease() async {
@@ -62,20 +80,33 @@ class AppUpdateService {
       final version = _normalizeVersion(tagRaw);
       if (version.isEmpty) return null;
 
-      String apkUrl = '';
+      String? arm64Url;
+      String? arm32Url;
+      String? universalUrl;
+      String? anyApkUrl;
       final assets = data['assets'];
       if (assets is List) {
         for (final asset in assets) {
           if (asset is Map) {
             final name = asset['name']?.toString().toLowerCase() ?? '';
             final url = asset['browser_download_url']?.toString() ?? '';
-            if (name.endsWith('.apk') && url.isNotEmpty) {
-              apkUrl = url;
-              break;
+            if (!name.endsWith('.apk') || url.isEmpty) continue;
+            anyApkUrl ??= url;
+            if (name.contains('-arm64.apk') || name.contains('arm64-v8a')) {
+              arm64Url ??= url;
+            } else if (name.contains('-arm32.apk') || name.contains('armeabi-v7a')) {
+              arm32Url ??= url;
+            } else if (!name.contains('arm') && !name.contains('x86')) {
+              universalUrl ??= url;
             }
           }
         }
       }
+
+      final isArm64 = await _deviceSupportsArm64();
+      String apkUrl = isArm64
+          ? (arm64Url ?? universalUrl ?? anyApkUrl ?? '')
+          : (arm32Url ?? universalUrl ?? anyApkUrl ?? '');
       if (apkUrl.isEmpty) {
         apkUrl = data['html_url']?.toString() ?? '';
       }

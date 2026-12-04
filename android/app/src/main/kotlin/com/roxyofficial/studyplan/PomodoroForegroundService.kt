@@ -17,7 +17,7 @@ import androidx.core.app.NotificationCompat
 class PomodoroForegroundService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "pomodoro_live_timer"
+        const val CHANNEL_ID = "studyplan_timer_ongoing_v2"
         const val NOTIF_ID = 61001
 
         const val ACTION_START = "com.roxyofficial.studyplan.POMODORO_START"
@@ -174,6 +174,7 @@ class PomodoroForegroundService : Service() {
                     setSound(null, null)
                     enableVibration(false)
                     setShowBadge(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
                 mgr.createNotificationChannel(ch)
             }
@@ -218,12 +219,16 @@ class PomodoroForegroundService : Service() {
 
         return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_notify)
+            .setLargeIcon(NotificationUiHelper.loadAppLargeIcon(applicationContext))
+            .setColor(NotificationUiHelper.ACCENT_COLOR)
+            .setColorized(false)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openPi)

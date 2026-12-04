@@ -1,5 +1,6 @@
 package com.roxyofficial.studyplan
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -15,9 +16,9 @@ import androidx.core.app.NotificationCompat
 class TaskReminderReceiver : BroadcastReceiver() {
 
     companion object {
-        private const val CHANNEL_DEFAULT = "task_reminders_default_v2"
+        private const val CHANNEL_DEFAULT = "studyplan_heads_up_alerts_v2"
         private const val CHANNEL_DEFAULT_NAME = "Study Task Reminders"
-        private const val CHANNEL_SILENT = "study_reminders_silent"
+        private const val CHANNEL_SILENT = "studyplan_heads_up_alerts_v2_silent"
         private const val CHANNEL_SILENT_NAME = "Study Reminders (Silent)"
     }
 
@@ -109,7 +110,8 @@ class TaskReminderReceiver : BroadcastReceiver() {
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
                         enableLights(true)
-                        lightColor = 0xFF3B82F6.toInt()
+                        lightColor = NotificationUiHelper.ACCENT_COLOR
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     }
                     nm.createNotificationChannel(ch)
                 } else {
@@ -122,6 +124,8 @@ class TaskReminderReceiver : BroadcastReceiver() {
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
                         enableLights(true)
+                        lightColor = NotificationUiHelper.ACCENT_COLOR
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     }
                     nm.createNotificationChannel(ch)
                 }
@@ -150,6 +154,10 @@ class TaskReminderReceiver : BroadcastReceiver() {
 
             val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_notify)
+                .setLargeIcon(NotificationUiHelper.loadAppLargeIcon(context))
+                .setColor(NotificationUiHelper.ACCENT_COLOR)
+                .setColorized(false)
+                .setTicker(NotificationUiHelper.TICKER_TEXT)
                 .setContentTitle("Study Reminder: $title")
                 .setContentText(bodyText)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))

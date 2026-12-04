@@ -162,7 +162,7 @@ class _AppDrawerState extends State<AppDrawer> {
                               ),
                             ),
                             Text(
-                              'v2.2.6',
+                              'v2.2.7',
                               style: TextStyle(
                                 color: colors.textMuted,
                                 fontSize: 11,

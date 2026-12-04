@@ -15,8 +15,14 @@ const String _dailyMotivIdsKey = 'studyPlannerDailyMotivationIds';
 const String _examAlertIdsKey = 'studyPlannerExamAlertIds';
 const String notificationToneKey = 'studyPlannerNotificationTone';
 const String notificationSoundEnabledKey = 'studyPlannerNotificationSoundEnabled';
-const String taskDefaultChannelId = 'task_reminders_default_v2';
+const String taskDefaultChannelId = 'studyplan_heads_up_alerts_v2';
 const String taskDefaultChannelName = 'Study Task Reminders';
+const String focusAlarmChannelId = 'studyplan_focus_alarm_v2';
+const String studyAlertsBaseChannelId = 'studyplan_study_alerts_v2';
+const String examAlertsBaseChannelId = 'studyplan_exam_alerts_v2';
+const String dailyMotivationChannelId = 'studyplan_daily_motivation_v2';
+const String newsAlertsChannelId = 'studyplan_news_alerts_v2';
+const String timerOngoingChannelId = 'studyplan_timer_ongoing_v2';
 
 class NotificationToneMeta {
   final String id;
@@ -215,7 +221,7 @@ class NotificationService {
         if (androidPlugin != null) {
           await androidPlugin.requestNotificationsPermission();
 
-          // High-importance task reminder channel using phone's system default notification sound
+          // WhatsApp-style heads-up task reminder channel using system default notification sound
           await androidPlugin.createNotificationChannel(
             AndroidNotificationChannel(
               taskDefaultChannelId,
@@ -230,65 +236,9 @@ class NotificationService {
             ),
           );
 
-          for (final tone in notificationTones) {
-            final studyChannelId = tone.id == 'notify.wav'
-                ? 'study_reminders'
-                : 'study_reminders_${tone.channelSuffix}';
-            await androidPlugin.createNotificationChannel(
-              AndroidNotificationChannel(
-                studyChannelId,
-                tone.id == 'notify.wav'
-                    ? 'Study Reminders'
-                    : 'Study Reminders (${tone.label})',
-                importance: Importance.max,
-                sound: RawResourceAndroidNotificationSound(tone.rawName),
-                enableVibration: true,
-                vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
-                enableLights: true,
-                ledColor: const Color(0xFF3B82F6),
-              ),
-            );
-
-            final examChannelId = tone.id == 'notify.wav'
-                ? 'exam_alerts'
-                : 'exam_alerts_${tone.channelSuffix}';
-            await androidPlugin.createNotificationChannel(
-              AndroidNotificationChannel(
-                examChannelId,
-                tone.id == 'notify.wav'
-                    ? 'Exam Alerts'
-                    : 'Exam Alerts (${tone.label})',
-                importance: Importance.max,
-                sound: RawResourceAndroidNotificationSound(tone.rawName),
-                enableVibration: true,
-                vibrationPattern: Int64List.fromList([0, 260, 140, 260]),
-                enableLights: true,
-                ledColor: const Color(0xFF2563EB),
-              ),
-            );
-
-            final focusChannelId = tone.id == 'notify.wav'
-                ? 'focus_alerts'
-                : 'focus_alerts_${tone.channelSuffix}';
-            await androidPlugin.createNotificationChannel(
-              AndroidNotificationChannel(
-                focusChannelId,
-                tone.id == 'notify.wav'
-                    ? 'Focus Timer Alerts'
-                    : 'Focus Timer Alerts (${tone.label})',
-                importance: Importance.max,
-                sound: RawResourceAndroidNotificationSound(tone.rawName),
-                enableVibration: true,
-                vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
-                enableLights: true,
-                ledColor: const Color(0xFF2563EB),
-              ),
-            );
-          }
-
           await androidPlugin.createNotificationChannel(
             AndroidNotificationChannel(
-              'study_reminders_silent',
+              '${taskDefaultChannelId}_silent',
               'Study Reminders (Silent)',
               importance: Importance.high,
               playSound: false,
@@ -299,60 +249,83 @@ class NotificationService {
             ),
           );
 
-          await androidPlugin.createNotificationChannel(
-            AndroidNotificationChannel(
-              'exam_alerts_silent',
-              'Exam Alerts (Silent)',
-              importance: Importance.high,
-              playSound: false,
-              enableVibration: true,
-              vibrationPattern: Int64List.fromList([0, 260, 140, 260]),
-              enableLights: true,
-              ledColor: const Color(0xFF2563EB),
-            ),
-          );
-
-          await androidPlugin.createNotificationChannel(
-            AndroidNotificationChannel(
-              'focus_alerts_silent',
-              'Focus Timer Alerts (Silent)',
-              importance: Importance.high,
-              playSound: false,
-              enableVibration: true,
-              vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
-              enableLights: true,
-              ledColor: const Color(0xFF2563EB),
-            ),
-          );
-
+          // Low-importance smooth live Pomodoro timer channel (no heads-up popup spam)
           await androidPlugin.createNotificationChannel(
             const AndroidNotificationChannel(
-              'daily_motivation_silent',
-              'Daily Motivation (Silent)',
-              importance: Importance.defaultImportance,
+              timerOngoingChannelId,
+              'Pomodoro Live Timer',
+              importance: Importance.low,
               playSound: false,
-              enableLights: true,
-              ledColor: Color(0xFF3B82F6),
+              enableVibration: false,
+              showBadge: false,
             ),
           );
 
-          await androidPlugin.createNotificationChannel(
-            const AndroidNotificationChannel(
-              'news_updates_silent',
-              'News & Announcements (Silent)',
-              importance: Importance.high,
-              playSound: false,
-              enableLights: true,
-              ledColor: Color(0xFF4F46E5),
-            ),
-          );
+          for (final tone in notificationTones) {
+            final studyChannelId = tone.id == 'notify.wav'
+                ? studyAlertsBaseChannelId
+                : '${studyAlertsBaseChannelId}_${tone.channelSuffix}';
+            await androidPlugin.createNotificationChannel(
+              AndroidNotificationChannel(
+                studyChannelId,
+                tone.id == 'notify.wav'
+                    ? 'Study Reminders'
+                    : 'Study Reminders (${tone.label})',
+                importance: Importance.max,
+                playSound: true,
+                sound: RawResourceAndroidNotificationSound(tone.rawName),
+                enableVibration: true,
+                vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
+                enableLights: true,
+                ledColor: const Color(0xFF3B82F6),
+              ),
+            );
+
+            final examChannelId = tone.id == 'notify.wav'
+                ? examAlertsBaseChannelId
+                : '${examAlertsBaseChannelId}_${tone.channelSuffix}';
+            await androidPlugin.createNotificationChannel(
+              AndroidNotificationChannel(
+                examChannelId,
+                tone.id == 'notify.wav'
+                    ? 'Exam Alerts'
+                    : 'Exam Alerts (${tone.label})',
+                importance: Importance.max,
+                playSound: true,
+                sound: RawResourceAndroidNotificationSound(tone.rawName),
+                enableVibration: true,
+                vibrationPattern: Int64List.fromList([0, 260, 140, 260]),
+                enableLights: true,
+                ledColor: const Color(0xFF3B82F6),
+              ),
+            );
+
+            final focusChannelId = tone.id == 'notify.wav'
+                ? focusAlarmChannelId
+                : '${focusAlarmChannelId}_${tone.channelSuffix}';
+            await androidPlugin.createNotificationChannel(
+              AndroidNotificationChannel(
+                focusChannelId,
+                tone.id == 'notify.wav'
+                    ? 'Focus Timer Alerts'
+                    : 'Focus Timer Alerts (${tone.label})',
+                importance: Importance.max,
+                playSound: true,
+                sound: RawResourceAndroidNotificationSound(tone.rawName),
+                enableVibration: true,
+                vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
+                enableLights: true,
+                ledColor: const Color(0xFF3B82F6),
+              ),
+            );
+          }
 
           await androidPlugin.createNotificationChannel(
             AndroidNotificationChannel(
-              'task-reminders',
-              'Legacy Task Reminders',
+              '${studyAlertsBaseChannelId}_silent',
+              'Study Alerts (Silent)',
               importance: Importance.high,
-              sound: const RawResourceAndroidNotificationSound('notify'),
+              playSound: false,
               enableVibration: true,
               vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
               enableLights: true,
@@ -361,24 +334,80 @@ class NotificationService {
           );
 
           await androidPlugin.createNotificationChannel(
-            const AndroidNotificationChannel(
-              'daily-motivation',
+            AndroidNotificationChannel(
+              '${examAlertsBaseChannelId}_silent',
+              'Exam Alerts (Silent)',
+              importance: Importance.high,
+              playSound: false,
+              enableVibration: true,
+              vibrationPattern: Int64List.fromList([0, 260, 140, 260]),
+              enableLights: true,
+              ledColor: const Color(0xFF3B82F6),
+            ),
+          );
+
+          await androidPlugin.createNotificationChannel(
+            AndroidNotificationChannel(
+              '${focusAlarmChannelId}_silent',
+              'Focus Timer Alerts (Silent)',
+              importance: Importance.high,
+              playSound: false,
+              enableVibration: true,
+              vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
+              enableLights: true,
+              ledColor: const Color(0xFF3B82F6),
+            ),
+          );
+
+          await androidPlugin.createNotificationChannel(
+            AndroidNotificationChannel(
+              dailyMotivationChannelId,
               'Daily Motivation',
-              importance: Importance.defaultImportance,
-              sound: RawResourceAndroidNotificationSound('notify'),
+              importance: Importance.max,
+              playSound: true,
+              sound: const RawResourceAndroidNotificationSound('notify'),
+              enableVibration: true,
+              vibrationPattern: Int64List.fromList([0, 180, 100, 180]),
+              enableLights: true,
+              ledColor: const Color(0xFF3B82F6),
+            ),
+          );
+
+          await androidPlugin.createNotificationChannel(
+            const AndroidNotificationChannel(
+              '${dailyMotivationChannelId}_silent',
+              'Daily Motivation (Silent)',
+              importance: Importance.high,
+              playSound: false,
+              enableVibration: true,
               enableLights: true,
               ledColor: Color(0xFF3B82F6),
             ),
           );
 
           await androidPlugin.createNotificationChannel(
-            const AndroidNotificationChannel(
-              'news-updates',
+            AndroidNotificationChannel(
+              newsAlertsChannelId,
               'News & Announcements',
-              importance: Importance.high,
-              sound: RawResourceAndroidNotificationSound('notify'),
+              importance: Importance.max,
+              playSound: true,
+              sound: const RawResourceAndroidNotificationSound('notify'),
+              enableVibration: true,
+              vibrationPattern: Int64List.fromList([0, 200, 100, 200]),
               enableLights: true,
-              ledColor: Color(0xFF4F46E5),
+              ledColor: const Color(0xFF3B82F6),
+            ),
+          );
+
+          await androidPlugin.createNotificationChannel(
+            const AndroidNotificationChannel(
+              '${newsAlertsChannelId}_silent',
+              'News & Announcements (Silent)',
+              importance: Importance.high,
+              playSound: false,
+              enableVibration: true,
+              enableLights: true,
+              ledColor: Color(0xFF3B82F6),
             ),
           );
         }
@@ -451,17 +480,28 @@ class NotificationService {
     required bool soundEnabled,
     AndroidNotificationSound? sound,
     StyleInformation? styleInformation,
+    Importance importance = Importance.max,
+    Priority priority = Priority.high,
+    bool ongoing = false,
+    bool onlyAlertOnce = false,
   }) {
     return AndroidNotificationDetails(
       channelId,
       channelName,
       icon: '@drawable/ic_stat_notify',
-      importance: Importance.max,
-      priority: Priority.high,
+      largeIcon: const DrawableResourceAndroidBitmap('ic_launcher_notif'),
+      color: const Color(0xFF3B82F6),
+      colorized: false,
+      importance: importance,
+      priority: priority,
+      ticker: 'Study Planner',
+      visibility: NotificationVisibility.public,
       fullScreenIntent: false,
       playSound: soundEnabled,
       sound: sound,
       enableVibration: true,
+      ongoing: ongoing,
+      onlyAlertOnce: onlyAlertOnce,
       styleInformation: styleInformation,
     );
   }
@@ -490,7 +530,7 @@ class NotificationService {
     }
 
     final soundEnabled = await isNotificationSoundEnabled();
-    final channelId = soundEnabled ? taskDefaultChannelId : 'study_reminders_silent';
+    final channelId = soundEnabled ? taskDefaultChannelId : '${taskDefaultChannelId}_silent';
     final channelName =
         soundEnabled ? taskDefaultChannelName : 'Study Reminders (Silent)';
 
@@ -631,7 +671,7 @@ class NotificationService {
             : 'Notification delivered (currently muted in Settings).',
         NotificationDetails(
           android: _androidHeadsUpDetails(
-            channelId: soundEnabled ? taskDefaultChannelId : 'study_reminders_silent',
+            channelId: soundEnabled ? taskDefaultChannelId : '${taskDefaultChannelId}_silent',
             channelName: soundEnabled ? taskDefaultChannelName : 'Study Reminders (Silent)',
             soundEnabled: soundEnabled,
             sound: null,
@@ -677,7 +717,7 @@ class NotificationService {
       final tone = getToneMeta(toneId);
       final soundEnabled = await isNotificationSoundEnabled();
       final channelId = getChannelForTone(
-        'exam_alerts',
+        examAlertsBaseChannelId,
         toneId,
         soundEnabled: soundEnabled,
       );
@@ -852,13 +892,14 @@ class NotificationService {
       final soundEnabled = await isNotificationSoundEnabled();
 
       final details = NotificationDetails(
-        android: AndroidNotificationDetails(
-          soundEnabled ? 'daily-motivation' : 'daily_motivation_silent',
-          soundEnabled ? 'Daily Motivation' : 'Daily Motivation (Silent)',
-          icon: '@drawable/ic_stat_notify',
-          importance: Importance.defaultImportance,
-          priority: Priority.defaultPriority,
-          playSound: soundEnabled,
+        android: _androidHeadsUpDetails(
+          channelId: soundEnabled
+              ? dailyMotivationChannelId
+              : '${dailyMotivationChannelId}_silent',
+          channelName: soundEnabled
+              ? 'Daily Motivation'
+              : 'Daily Motivation (Silent)',
+          soundEnabled: soundEnabled,
           sound: soundEnabled
               ? const RawResourceAndroidNotificationSound('notify')
               : null,
@@ -919,7 +960,9 @@ class NotificationService {
         body,
         NotificationDetails(
           android: _androidHeadsUpDetails(
-            channelId: soundEnabled ? 'news-updates' : 'news_updates_silent',
+            channelId: soundEnabled
+                ? newsAlertsChannelId
+                : '${newsAlertsChannelId}_silent',
             channelName: soundEnabled
                 ? 'News & Announcements'
                 : 'News & Announcements (Silent)',
@@ -959,7 +1002,9 @@ class NotificationService {
         'Version $latestVersion is out now.$extra',
         NotificationDetails(
           android: _androidHeadsUpDetails(
-            channelId: soundEnabled ? 'news-updates' : 'news_updates_silent',
+            channelId: soundEnabled
+                ? newsAlertsChannelId
+                : '${newsAlertsChannelId}_silent',
             channelName: soundEnabled
                 ? 'News & Announcements'
                 : 'News & Announcements (Silent)',
@@ -991,7 +1036,7 @@ class NotificationService {
       final toneId = await getSelectedNotificationTone();
       final tone = getToneMeta(toneId);
       final channelId = getChannelForTone(
-        'focus_alerts',
+        focusAlarmChannelId,
         toneId,
         soundEnabled: soundEnabled,
       );

@@ -51,8 +51,8 @@ android {
         applicationId "com.roxyofficial.Studyplan"
         minSdkVersion 23
         targetSdkVersion flutter.targetSdkVersion
-        versionCode 18
-        versionName "2.2.6"
+        versionCode 19
+        versionName "2.2.7"
         multiDexEnabled true
     }
 
@@ -78,6 +78,8 @@ android {
             signingConfig keystorePropertiesFile.exists()
                 ? signingConfigs.release
                 : (file('ci-release.keystore').exists() ? signingConfigs.ciFallback : signingConfigs.debug)
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

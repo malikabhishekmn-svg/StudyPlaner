@@ -23,7 +23,7 @@ import androidx.core.content.ContextCompat
 class PomodoroAlarmService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "pomodoro_alarm_ring"
+        const val CHANNEL_ID = "pomodoro_alarm_ring_v2"
         const val NOTIF_ID = 61002
 
         const val ACTION_START_ALARM = "com.roxyofficial.studyplan.ALARM_START"
@@ -283,6 +283,8 @@ class PomodoroAlarmService : Service() {
                     description = "Full-screen alarm alert when Pomodoro Focus or Break ends"
                     setSound(null, null)
                     enableVibration(false)
+                    enableLights(true)
+                    lightColor = NotificationUiHelper.ACCENT_COLOR
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
                 mgr.createNotificationChannel(ch)
@@ -326,6 +328,10 @@ class PomodoroAlarmService : Service() {
 
         return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_notify)
+            .setLargeIcon(NotificationUiHelper.loadAppLargeIcon(applicationContext))
+            .setColor(NotificationUiHelper.ACCENT_COLOR)
+            .setColorized(false)
+            .setTicker(NotificationUiHelper.TICKER_TEXT)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_MAX)

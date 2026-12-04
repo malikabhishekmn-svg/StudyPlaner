@@ -169,7 +169,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool notificationSoundEnabled = true;
   String notificationTone = 'notify.wav';
   String themeMode = 'dark';
-  String installedAppVersion = '2.2.6';
+  String installedAppVersion = '2.2.7';
   bool checkingForUpdates = false;
 
   String focusMode = 'focus';
@@ -3664,7 +3664,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.2.6',
+      'appVersion': '2.2.7',
       'updatedAt': nowIso,
     };
 
