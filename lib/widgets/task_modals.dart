@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../utils/helpers.dart';
+import 'class_dropdown_selector.dart';
 import 'task_card.dart';
 
 class ViewTaskModal extends StatelessWidget {
@@ -487,41 +488,10 @@ class _EditTaskModalState extends State<EditTaskModal> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  'CLASS',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _EditClassChip(
-                        active: _className.isEmpty,
-                        icon: MdiIcons.bookOutline,
-                        label: 'No class',
-                        colors: colors,
-                        onTap: () => setState(() => _className = ''),
-                      ),
-                      ...app.allClasses.map((cls) {
-                        final name = cls['name']?.toString() ?? '';
-                        final active = _className == name;
-                        return _EditClassChip(
-                          active: active,
-                          icon: LucideIcons.graduationCap,
-                          label: name,
-                          colors: colors,
-                          iconColor: active ? Colors.white : colors.purpleSoft,
-                          onTap: () => setState(() => _className = name),
-                        );
-                      }),
-                    ],
-                  ),
+                ClassDropdownSelector(
+                  selectedClass: _className,
+                  label: 'CLASS / SUBJECT',
+                  onChanged: (val) => setState(() => _className = val),
                 ),
                 const SizedBox(height: 14),
                 Text(
@@ -967,62 +937,6 @@ class _EditTaskModalState extends State<EditTaskModal> {
                 ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EditClassChip extends StatelessWidget {
-  final bool active;
-  final IconData icon;
-  final String label;
-  final AppColors colors;
-  final Color? iconColor;
-  final VoidCallback onTap;
-
-  const _EditClassChip({
-    required this.active,
-    required this.icon,
-    required this.label,
-    required this.colors,
-    this.iconColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-          decoration: BoxDecoration(
-            color: active ? colors.blue : colors.bgInput,
-            borderRadius: BorderRadius.circular(AppRadius.pill),
-            border: Border.all(color: active ? colors.blue : colors.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 13,
-                color: iconColor ?? (active ? Colors.white : colors.textMuted),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  color: active ? Colors.white : colors.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
           ),
         ),
       ),

@@ -6,6 +6,7 @@ import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../widgets/avatar_view.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/graphical_badge.dart';
 
 class LeaderboardScreen extends StatefulWidget {
   const LeaderboardScreen({super.key});
@@ -218,10 +219,27 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      AvatarView(
-                        avatar: u.avatar,
-                        avatarType: u.avatarType,
-                        size: 42,
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AvatarView(
+                            avatar: u.avatar,
+                            avatarType: u.avatarType,
+                            size: 42,
+                          ),
+                          if (findAchievementById(u.latestBadgeId) != null) ...[
+                            const SizedBox(height: 4),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 88),
+                              child: LatestBadgePill(
+                                achievement:
+                                    findAchievementById(u.latestBadgeId)!,
+                                colors: colors,
+                                compact: true,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(width: 12),
                       Expanded(

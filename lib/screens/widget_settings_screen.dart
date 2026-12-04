@@ -25,7 +25,6 @@ class WidgetSettingsScreen extends StatefulWidget {
 
 class _WidgetSettingsScreenState extends State<WidgetSettingsScreen> {
   late String _dateStr;
-  late String _timeStr;
   late String _displayMode;
   late String _theme;
   late int _opacity;
@@ -37,19 +36,15 @@ class _WidgetSettingsScreenState extends State<WidgetSettingsScreen> {
   void initState() {
     super.initState();
     final app = context.read<AppProvider>();
-    final dt = app.examDate != null && app.examDate!.isNotEmpty
-        ? DateTime.tryParse(app.examDate!)?.toLocal()
-        : null;
+    final dt = parseExamDateLocal(app.examDate);
     if (dt != null) {
       _hasDate = true;
       _dateStr = getDateStrFromDate(dt);
-      _timeStr = getTimeStrFromDate(dt);
     } else {
       _hasDate = false;
       final now = DateTime.now();
       final future = DateTime(now.year, now.month + 4, now.day);
       _dateStr = getDateStrFromDate(future);
-      _timeStr = '08:30';
     }
     _displayMode = app.examDisplayMode;
     _theme = app.widgetTheme;
@@ -73,28 +68,12 @@ class _WidgetSettingsScreenState extends State<WidgetSettingsScreen> {
     }
   }
 
-  Future<void> _pickTime() async {
-    final parts = _timeStr.split(':');
-    final initial = TimeOfDay(
-      hour: int.tryParse(parts.first) ?? 8,
-      minute: int.tryParse(parts.length > 1 ? parts[1] : '30') ?? 30,
-    );
-    final picked = await showTimePicker(context: context, initialTime: initial);
-    if (picked != null) {
-      setState(() {
-        _timeStr =
-            '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-        _hasDate = true;
-      });
-    }
-  }
-
   Future<void> _saveAndRefresh(AppProvider app) async {
     setState(() => _saving = true);
     try {
-      final iso = _hasDate ? buildReminderIso(_dateStr, _timeStr) : null;
+      final dateOnly = _hasDate ? _dateStr : null;
       await app.updateExamConfig(
-        examDateValue: iso,
+        examDateValue: dateOnly,
         updateDate: true,
         examDisplayModeValue: _displayMode,
       );
@@ -115,8 +94,8 @@ class _WidgetSettingsScreenState extends State<WidgetSettingsScreen> {
     final app = context.watch<AppProvider>();
     final colors = app.colors;
 
-    final previewIso = _hasDate ? buildReminderIso(_dateStr, _timeStr) : null;
-    final countdown = formatExamCountdown(previewIso, _displayMode);
+    final previewDate = _hasDate ? _dateStr : null;
+    final countdown = formatExamCountdown(previewDate, _displayMode);
     final tree = app.studyTree;
 
     final isLightPreview = _theme == 'light';
@@ -366,7 +345,7 @@ class _WidgetSettingsScreenState extends State<WidgetSettingsScreen> {
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          'TARGET EXAM DATE & TIME',
+                          'TARGET EXAM DATE',
                           style: TextStyle(
                             color: colors.textMuted,
                             fontSize: 10.5,
@@ -375,79 +354,41 @@ class _WidgetSettingsScreenState extends State<WidgetSettingsScreen> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: InkWell(
-                                onTap: _pickDate,
-                                borderRadius: BorderRadius.circular(AppRadius.md),
-                                child: Container(
-                                  constraints: const BoxConstraints(minHeight: 46),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 10),
-                                  decoration: BoxDecoration(
-                                    color: colors.bgInput,
-                                    borderRadius:
-                                        BorderRadius.circular(AppRadius.md),
-                                    border: Border.all(color: colors.border),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(LucideIcons.calendar,
-                                          size: 15, color: colors.blue),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          _hasDate
-                                              ? '${formatDateDisplay(_dateStr)} ($_dateStr)'
-                                              : 'Tap to set A/L exam date',
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: _hasDate
-                                                ? colors.textPrimary
-                                                : colors.textMuted,
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            InkWell(
-                              onTap: _pickTime,
+                        InkWell(
+                          onTap: _pickDate,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 46),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: colors.bgInput,
                               borderRadius: BorderRadius.circular(AppRadius.md),
-                              child: Container(
-                                constraints: const BoxConstraints(minHeight: 46),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 10),
-                                decoration: BoxDecoration(
-                                  color: colors.blueBg,
-                                  borderRadius:
-                                      BorderRadius.circular(AppRadius.md),
-                                  border: Border.all(color: colors.blueBorder),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(MdiIcons.clockOutline,
-                                        size: 15, color: colors.blue),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      formatTimeDisplay(_timeStr),
-                                      style: TextStyle(
-                                        color: colors.blueSoft,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              border: Border.all(color: colors.border),
                             ),
-                          ],
+                            child: Row(
+                              children: [
+                                Icon(LucideIcons.calendar,
+                                    size: 15, color: colors.blue),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _hasDate
+                                        ? '${formatDateDisplay(_dateStr)} ($_dateStr)'
+                                        : 'Tap to set A/L exam date',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: _hasDate
+                                          ? colors.textPrimary
+                                          : colors.textMuted,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                         const SizedBox(height: 14),
                         Text(

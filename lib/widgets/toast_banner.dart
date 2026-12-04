@@ -1,7 +1,7 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:provider/provider.dart';
-import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 
 class _ToastPalette {
@@ -245,106 +245,157 @@ class _ToastBannerState extends State<ToastBanner>
     }
 
     final cfg = _resolvePalette(toast.type, app.colors.isDark);
+    final isDark = app.colors.isDark;
     final topPad = MediaQuery.of(context).padding.top;
+    final glassBg = isDark
+        ? Color.alphaBlend(cfg.accent.withOpacity(0.08), const Color(0xD90E1016))
+        : Color.alphaBlend(cfg.accent.withOpacity(0.06), const Color(0xEBFFFFFF));
 
     return Positioned(
-      top: topPad + 8 > 16 ? topPad + 8 : 16,
-      left: 14,
-      right: 14,
+      top: topPad + 8 > 14 ? topPad + 8 : 14,
+      left: 16,
+      right: 16,
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: app.dismissToast,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: cfg.bg,
-                  borderRadius: BorderRadius.circular(AppRadius.lg),
-                  border: Border.all(color: cfg.border, width: 1),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color.fromRGBO(2, 6, 23, 0.28),
-                      offset: Offset(0, 10),
-                      blurRadius: 18,
-                    ),
-                  ],
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: TweenAnimationBuilder<double>(
+            key: ValueKey<int>(toast.id),
+            tween: Tween<double>(begin: 0.0, end: 1.0),
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+            builder: (context, animVal, child) {
+              return Opacity(
+                opacity: animVal.clamp(0.0, 1.0),
+                child: Transform.translate(
+                  offset: Offset(0, -18 * (1.0 - animVal)),
+                  child: child,
                 ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 11),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: cfg.badgeBg,
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(cfg.icon, size: 20, color: cfg.accent),
+              );
+            },
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: app.dismissToast,
+                borderRadius: BorderRadius.circular(22),
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(22),
+                    boxShadow: [
+                      BoxShadow(
+                        color: isDark
+                            ? const Color.fromRGBO(0, 0, 0, 0.45)
+                            : const Color.fromRGBO(15, 23, 42, 0.14),
+                        offset: const Offset(0, 10),
+                        blurRadius: 24,
+                      ),
+                      BoxShadow(
+                        color: cfg.accent.withOpacity(isDark ? 0.14 : 0.08),
+                        blurRadius: 16,
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(22),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: glassBg,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: cfg.accent.withOpacity(isDark ? 0.42 : 0.35),
+                            width: 1.1,
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  cfg.title.toUpperCase(),
-                                  style: TextStyle(
-                                    color: cfg.accent,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.5,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 10, 12, 9),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: cfg.accent.withOpacity(0.16),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: cfg.accent.withOpacity(0.32),
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      cfg.icon,
+                                      size: 18,
+                                      color: cfg.accent,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 1),
-                                Text(
-                                  toast.message,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: cfg.text,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                    height: 1.4,
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          cfg.title.toUpperCase(),
+                                          style: TextStyle(
+                                            color: cfg.accent,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 0.7,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 1),
+                                        Text(
+                                          toast.message,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: cfg.text,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 8),
+                                  Icon(
+                                    MdiIcons.close,
+                                    size: 15,
+                                    color: cfg.subText,
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Icon(MdiIcons.close, size: 16, color: cfg.subText),
-                        ],
+                            Container(
+                              height: 2.5,
+                              width: double.infinity,
+                              color: isDark
+                                  ? const Color.fromRGBO(255, 255, 255, 0.08)
+                                  : const Color.fromRGBO(15, 23, 42, 0.06),
+                              alignment: Alignment.centerLeft,
+                              child: AnimatedBuilder(
+                                animation: _progressController,
+                                builder: (context, _) {
+                                  return FractionallySizedBox(
+                                    widthFactor: _progressController.value
+                                        .clamp(0.0, 1.0),
+                                    child: Container(
+                                      height: 2.5,
+                                      color: cfg.accent,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    Container(
-                      height: 3,
-                      width: double.infinity,
-                      color: app.colors.isDark
-                          ? const Color.fromRGBO(255, 255, 255, 0.08)
-                          : const Color.fromRGBO(15, 23, 42, 0.08),
-                      alignment: Alignment.centerLeft,
-                      child: AnimatedBuilder(
-                        animation: _progressController,
-                        builder: (context, _) {
-                          return FractionallySizedBox(
-                            widthFactor: _progressController.value.clamp(0.0, 1.0),
-                            child: Container(
-                              height: 3,
-                              color: cfg.accent,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),

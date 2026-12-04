@@ -41,13 +41,13 @@ const List<UniStreamOption> uniStreams = [
     id: 'engineering_tech',
     label: 'Engineering Tech',
     short: 'Eng Tech',
-    zScoreStreamId: 'technology',
+    zScoreStreamId: 'engineering_tech',
   ),
   UniStreamOption(
     id: 'biosystems_tech',
     label: 'Bio Systems Tech',
     short: 'Bio Tech',
-    zScoreStreamId: 'technology',
+    zScoreStreamId: 'biosystems_tech',
   ),
 ];
 

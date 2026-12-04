@@ -253,8 +253,8 @@ ExamCountdownInfo formatExamCountdown(
     );
   }
 
-  final target = DateTime.tryParse(examDateIso)?.toLocal();
-  if (target == null) {
+  final parsedTarget = parseExamDateLocal(examDateIso);
+  if (parsedTarget == null) {
     return const ExamCountdownInfo(
       isSet: false,
       isPast: false,
@@ -266,45 +266,50 @@ ExamCountdownInfo formatExamCountdown(
     );
   }
 
-  final currentMs = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-  final diffMs = target.millisecondsSinceEpoch - currentMs;
+  final now = nowMs != null
+      ? DateTime.fromMillisecondsSinceEpoch(nowMs)
+      : DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final target = DateTime(parsedTarget.year, parsedTarget.month, parsedTarget.day);
+  final rawDiffDays = target.difference(today).inDays;
+  final remainingDays = rawDiffDays.clamp(0, 99999);
   final dateLabel = DateFormat('MMM d, y').format(target);
 
-  if (diffMs <= 0) {
+  if (remainingDays <= 0) {
     return ExamCountdownInfo(
       isSet: true,
-      isPast: true,
-      primaryText: 'Exam Time!',
-      secondaryText: 'Target: $dateLabel',
+      isPast: rawDiffDays < 0,
+      primaryText: rawDiffDays == 0 ? 'Exam Day!' : 'Exam Completed',
+      secondaryText: 'G.C.E. A/L • $dateLabel',
       days: 0,
       hours: 0,
       minutes: 0,
     );
   }
 
-  final totalMinutes = (diffMs / (1000 * 60)).floor();
+  final diffFromNowMs = math.max(0, target.millisecondsSinceEpoch - now.millisecondsSinceEpoch);
+  final totalMinutes = (diffFromNowMs / (1000 * 60)).floor();
   final totalHours = (totalMinutes / 60).floor();
-  final totalDays = (totalHours / 24).floor();
+  final exactDays = (totalHours / 24).floor();
   final remHours = totalHours % 24;
   final remMinutes = totalMinutes % 60;
-  final ceilDays = math.max(1, (diffMs / (1000 * 60 * 60 * 24)).ceil());
 
   String primaryText;
   if (displayMode == 'exact') {
-    final dd = totalDays.toString().padLeft(2, '0');
+    final dd = exactDays.toString().padLeft(2, '0');
     final hh = remHours.toString().padLeft(2, '0');
     final mm = remMinutes.toString().padLeft(2, '0');
     primaryText = '${dd}d : ${hh}h : ${mm}m';
   } else if (displayMode == 'weeks') {
-    final weeks = (totalDays / 7).floor();
-    final days = totalDays % 7;
+    final weeks = remainingDays ~/ 7;
+    final days = remainingDays % 7;
     primaryText = '$weeks Week${weeks != 1 ? 's' : ''}, $days Day${days != 1 ? 's' : ''}';
   } else if (displayMode == 'months') {
-    final months = (totalDays / 30).floor();
-    final days = totalDays % 30;
+    final months = remainingDays ~/ 30;
+    final days = remainingDays % 30;
     primaryText = '$months Month${months != 1 ? 's' : ''}, $days Day${days != 1 ? 's' : ''}';
   } else {
-    primaryText = '$ceilDays Day${ceilDays != 1 ? 's' : ''}';
+    primaryText = '$remainingDays Day${remainingDays != 1 ? 's' : ''}';
   }
 
   return ExamCountdownInfo(
@@ -312,7 +317,7 @@ ExamCountdownInfo formatExamCountdown(
     isPast: false,
     primaryText: primaryText,
     secondaryText: 'G.C.E. A/L • $dateLabel',
-    days: totalDays,
+    days: remainingDays,
     hours: remHours,
     minutes: remMinutes,
   );

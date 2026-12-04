@@ -54,10 +54,47 @@ object WidgetRefreshScheduler {
                 action = ACTION_MIDNIGHT_REFRESH
             }
             val midnightPi = PendingIntent.getBroadcast(appCtx, REQ_MIDNIGHT, midnightIntent, flags)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC, cal.timeInMillis, midnightPi)
-            } else {
-                alarmManager.set(AlarmManager.RTC, cal.timeInMillis, midnightPi)
+            var scheduledMidnight = false
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (alarmManager.canScheduleExactAlarms()) {
+                        alarmManager.setExactAndAllowWhileIdle(
+                            AlarmManager.RTC_WAKEUP,
+                            cal.timeInMillis,
+                            midnightPi
+                        )
+                        scheduledMidnight = true
+                    }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        cal.timeInMillis,
+                        midnightPi
+                    )
+                    scheduledMidnight = true
+                }
+            } catch (_: Throwable) {
+            }
+            if (!scheduledMidnight) {
+                try {
+                    val showIntent = Intent(appCtx, MainActivity::class.java).apply {
+                        this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    val showPi = PendingIntent.getActivity(appCtx, REQ_MIDNIGHT + 10, showIntent, flags)
+                    alarmManager.setAlarmClock(
+                        AlarmManager.AlarmClockInfo(cal.timeInMillis, showPi),
+                        midnightPi
+                    )
+                    scheduledMidnight = true
+                } catch (_: Throwable) {
+                }
+            }
+            if (!scheduledMidnight) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, midnightPi)
+                } else {
+                    alarmManager.set(AlarmManager.RTC_WAKEUP, cal.timeInMillis, midnightPi)
+                }
             }
         } catch (_: Exception) {
         }

@@ -18,7 +18,14 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WidgetRefreshScheduler.schedule(this)
+        WidgetRefreshScheduler.refreshAllWidgets(applicationContext)
         TaskReminderScheduler.rescheduleAll(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        WidgetRefreshScheduler.refreshAllWidgets(applicationContext)
+        WidgetRefreshScheduler.schedule(applicationContext)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

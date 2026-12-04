@@ -299,6 +299,37 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
                   ],
                 ],
 
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colors.bgInput,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        LucideIcons.shieldCheck,
+                        size: 14,
+                        color: colors.blueSoft,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          "If Google Play Protect prompts, tap 'Scan app' (or 'More details -> Install anyway') to complete the update.",
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: colors.textMuted,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
                 if (_errorMsg != null) ...[
                   const SizedBox(height: 12),
                   Container(

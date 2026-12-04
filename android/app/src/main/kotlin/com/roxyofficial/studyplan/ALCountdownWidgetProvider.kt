@@ -10,10 +10,10 @@ import es.antonborri.home_widget.HomeWidgetPlugin
 import es.antonborri.home_widget.HomeWidgetProvider
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 
@@ -79,16 +79,40 @@ class ALCountdownWidgetProvider : HomeWidgetProvider() {
                 JSONObject()
             }
 
+            val examYear = try {
+                val jsonYear = json.optInt("examYear", 0)
+                if (jsonYear > 0) jsonYear else widgetData.getInt("exam_year", 0)
+            } catch (_: Throwable) {
+                0
+            }
+            val examMonth = try {
+                val jsonMonth = json.optInt("examMonth", 0)
+                if (jsonMonth > 0) jsonMonth else widgetData.getInt("exam_month", 0)
+            } catch (_: Throwable) {
+                0
+            }
+            val examDay = try {
+                val jsonDay = json.optInt("examDay", 0)
+                if (jsonDay > 0) jsonDay else widgetData.getInt("exam_day", 0)
+            } catch (_: Throwable) {
+                0
+            }
             val examDateIso = try {
-                json.optString(
-                    "examDateIso",
-                    widgetData.getString("widget_exam_date_iso", "") ?: ""
-                )
+                val fromJson = json.optString("examDateIso", "")
+                if (fromJson.isNotEmpty()) {
+                    fromJson
+                } else {
+                    widgetData.getString("exam_date_iso", null)
+                        ?: (widgetData.getString("widget_exam_date_iso", "") ?: "")
+                }
             } catch (_: Throwable) {
                 ""
             }
             val examDisplayMode = json.optString("examDisplayMode", "days")
             val computed = computeCountdownTexts(
+                examYear = examYear,
+                examMonth = examMonth,
+                examDay = examDay,
                 examDateIso = examDateIso,
                 displayMode = examDisplayMode,
                 fallbackPrimary = json.optString("primaryText", "Set Exam Date"),
@@ -211,46 +235,90 @@ class ALCountdownWidgetProvider : HomeWidgetProvider() {
     }
 
     private fun computeCountdownTexts(
+        examYear: Int,
+        examMonth: Int,
+        examDay: Int,
         examDateIso: String,
         displayMode: String,
         fallbackPrimary: String,
         fallbackSecondary: String
     ): Pair<String, String> {
-        if (examDateIso.isEmpty()) return fallbackPrimary to fallbackSecondary
-        val targetDate = parseIsoDate(examDateIso) ?: return fallbackPrimary to fallbackSecondary
-        val nowMs = System.currentTimeMillis()
-        val diffMs = targetDate.time - nowMs
-        val dateLabel = SimpleDateFormat("MMM d, yyyy", Locale.US).format(targetDate)
+        var year = examYear
+        var month = examMonth
+        var day = examDay
 
-        if (diffMs <= 0L) {
-            return "Exam Time!" to "Target: $dateLabel"
+        if ((year <= 0 || month <= 0 || day <= 0) && examDateIso.isNotEmpty()) {
+            val parsed = parseIsoDate(examDateIso)
+            if (parsed != null) {
+                val c = Calendar.getInstance().apply { time = parsed }
+                year = c.get(Calendar.YEAR)
+                month = c.get(Calendar.MONTH) + 1
+                day = c.get(Calendar.DAY_OF_MONTH)
+            }
         }
 
-        val totalMinutes = floor(diffMs / 60000.0).toLong()
+        if (year <= 0 || month !in 1..12 || day !in 1..31) {
+            return fallbackPrimary to fallbackSecondary
+        }
+
+        val todayNoon = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val targetNoon = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month - 1)
+            set(Calendar.DAY_OF_MONTH, day)
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val dateLabel = SimpleDateFormat("MMM d, yyyy", Locale.US).format(targetNoon.time)
+        val rawDiffDays = ((targetNoon.timeInMillis - todayNoon.timeInMillis) / 86400000L)
+        val remainingDays = rawDiffDays.coerceIn(0L, 99999L)
+
+        if (remainingDays <= 0L) {
+            val label = if (rawDiffDays == 0L) "Exam Day!" else "Exam Completed"
+            return label to "G.C.E. A/L • $dateLabel"
+        }
+
+        val targetMidnight = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month - 1)
+            set(Calendar.DAY_OF_MONTH, day)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val diffFromNowMs = max(0L, targetMidnight.timeInMillis - System.currentTimeMillis())
+        val totalMinutes = floor(diffFromNowMs / 60000.0).toLong()
         val totalHours = floor(totalMinutes / 60.0).toLong()
-        val totalDays = floor(totalHours / 24.0).toLong()
+        val exactDays = floor(totalHours / 24.0).toLong()
         val remHours = (totalHours % 24).toInt()
         val remMinutes = (totalMinutes % 60).toInt()
-        val ceilDays = max(1L, ceil(diffMs / 86400000.0).toLong())
 
         val primary = when (displayMode) {
             "exact" -> {
-                val dd = totalDays.toString().padLeftZero(2)
+                val dd = exactDays.toString().padLeftZero(2)
                 val hh = remHours.toString().padLeftZero(2)
                 val mm = remMinutes.toString().padLeftZero(2)
                 "${dd}d : ${hh}h : ${mm}m"
             }
             "weeks" -> {
-                val weeks = totalDays / 7
-                val days = totalDays % 7
+                val weeks = remainingDays / 7
+                val days = remainingDays % 7
                 "$weeks Week${if (weeks != 1L) "s" else ""}, $days Day${if (days != 1L) "s" else ""}"
             }
             "months" -> {
-                val months = totalDays / 30
-                val days = totalDays % 30
+                val months = remainingDays / 30
+                val days = remainingDays % 30
                 "$months Month${if (months != 1L) "s" else ""}, $days Day${if (days != 1L) "s" else ""}"
             }
-            else -> "$ceilDays Day${if (ceilDays != 1L) "s" else ""}"
+            else -> "$remainingDays Day${if (remainingDays != 1L) "s" else ""}"
         }
         return primary to "G.C.E. A/L • $dateLabel"
     }

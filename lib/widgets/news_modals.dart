@@ -1,7 +1,9 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../constants/game_config.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
@@ -586,6 +588,298 @@ class ManageNewsModal extends StatelessWidget {
                       ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class NewsDetailDialog extends StatelessWidget {
+  final Map<String, dynamic> newsItem;
+  final VoidCallback? onOpenAllNews;
+
+  const NewsDetailDialog({
+    super.key,
+    required this.newsItem,
+    this.onOpenAllNews,
+  });
+
+  static Future<void> show(
+    BuildContext context,
+    Map<String, dynamic> newsItem, {
+    VoidCallback? onOpenAllNews,
+  }) {
+    return showDialog<void>(
+      context: context,
+      barrierColor: const Color.fromRGBO(2, 6, 23, 0.72),
+      builder: (_) => NewsDetailDialog(
+        newsItem: newsItem,
+        onOpenAllNews: onOpenAllNews,
+      ),
+    );
+  }
+
+  Widget _buildContentWithLinks(
+    BuildContext context,
+    String text,
+    AppColors colors,
+    AppProvider app,
+  ) {
+    final regex = RegExp(r'(https?://[^\s]+)', caseSensitive: false);
+    final spans = <TextSpan>[];
+    int lastEnd = 0;
+    for (final m in regex.allMatches(text)) {
+      if (m.start > lastEnd) {
+        spans.add(TextSpan(text: text.substring(lastEnd, m.start)));
+      }
+      final url = m.group(0)!;
+      spans.add(
+        TextSpan(
+          text: url,
+          style: TextStyle(
+            color: colors.blue,
+            decoration: TextDecoration.underline,
+            fontWeight: FontWeight.w600,
+          ),
+          recognizer: TapGestureRecognizer()
+            ..onTap = () async {
+              try {
+                final uri = Uri.parse(url.trim());
+                if (await canLaunchUrl(uri)) {
+                  await launchUrl(uri, mode: LaunchMode.externalApplication);
+                } else {
+                  app.showToast('Cannot open this link.', type: 'error');
+                }
+              } catch (err) {
+                app.showToast('Failed to open link: $err', type: 'error');
+              }
+            },
+        ),
+      );
+      lastEnd = m.end;
+    }
+    if (lastEnd < text.length) {
+      spans.add(TextSpan(text: text.substring(lastEnd)));
+    }
+    return RichText(
+      text: TextSpan(
+        style: TextStyle(
+          color: colors.textSecondary,
+          fontSize: 13.5,
+          height: 1.55,
+        ),
+        children: spans,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppProvider>();
+    final colors = app.colors;
+    final title = newsItem['title']?.toString() ?? 'Announcement';
+    final content = newsItem['content']?.toString() ?? '';
+    final linkUrl = newsItem['linkUrl']?.toString().trim() ?? '';
+    final dateStr = formatNewsDate(newsItem['createdAt']?.toString());
+    final iconName = resolveNewsIconName(newsItem['icon']?.toString());
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(18),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 460,
+          maxHeight: MediaQuery.of(context).size.height * 0.82,
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: colors.bgCard,
+            borderRadius: BorderRadius.circular(AppRadius.xl),
+            border: Border.all(color: colors.border),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: colors.blueBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: colors.blueBorder),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        resolveMdiIcon(iconName),
+                        size: 20,
+                        color: colors.blue,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'ANNOUNCEMENT',
+                            style: TextStyle(
+                              color: colors.blue,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.9,
+                            ),
+                          ),
+                          if (dateStr.isNotEmpty)
+                            Text(
+                              dateStr,
+                              style: TextStyle(
+                                color: colors.textMuted,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () => Navigator.of(context).pop(),
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: colors.bgInput,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: colors.border),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          LucideIcons.x,
+                          size: 14,
+                          color: colors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: colors.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    height: 1.25,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _buildContentWithLinks(context, content, colors, app),
+                if (linkUrl.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  InkWell(
+                    onTap: () async {
+                      try {
+                        final uri = Uri.parse(linkUrl);
+                        if (await canLaunchUrl(uri)) {
+                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                        } else {
+                          app.showToast('Cannot open this link.', type: 'error');
+                        }
+                      } catch (err) {
+                        app.showToast('Failed to open link: $err', type: 'error');
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: colors.blueBg,
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        border: Border.all(color: colors.blueBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(LucideIcons.externalLink,
+                              size: 14, color: colors.blue),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              linkUrl,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.blue,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    if (onOpenAllNews != null) ...[
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            onOpenAllNews!();
+                          },
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(44),
+                            backgroundColor: colors.bgInput,
+                            side: BorderSide(color: colors.border),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                            ),
+                          ),
+                          child: Text(
+                            'View All News',
+                            style: TextStyle(
+                              color: colors.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: () => Navigator.of(context).pop(),
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(44),
+                          backgroundColor: colors.blue,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                          ),
+                        ),
+                        icon: const Icon(LucideIcons.check, size: 14),
+                        label: const Text(
+                          'Got It',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

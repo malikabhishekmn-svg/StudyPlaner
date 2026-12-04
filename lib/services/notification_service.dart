@@ -649,8 +649,9 @@ class NotificationService {
       }
 
       if (examDateIso == null || examDateIso.isEmpty) return;
-      final examDate = DateTime.tryParse(examDateIso)?.toLocal();
-      if (examDate == null) return;
+      final parsedDay = parseExamDateLocal(examDateIso);
+      if (parsedDay == null) return;
+      final examDate = DateTime(parsedDay.year, parsedDay.month, parsedDay.day, 8, 30);
 
       final granted = await ensureNotificationSetup();
       if (!granted) return;

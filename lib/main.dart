@@ -27,6 +27,7 @@ import 'widgets/app_update_modal.dart';
 import 'widgets/avatar_view.dart';
 import 'widgets/coach_marks_overlay.dart';
 import 'widgets/confirm_modal.dart';
+import 'widgets/news_modals.dart';
 import 'widgets/toast_banner.dart';
 import 'widgets/tutorial_welcome_modal.dart';
 import 'widgets/update_banner.dart';
@@ -104,27 +105,66 @@ class _StudyPlannerAppState extends State<StudyPlannerApp> {
     if (app.authLoading) {
       return Scaffold(
         backgroundColor: colors.bg,
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        body: SafeArea(
+          child: Stack(
             children: [
-              Container(
-                width: 68,
-                height: 68,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF3B6DF6), Color(0xFF482C93)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(20),
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 78,
+                      height: 78,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF3B6DF6), Color(0xFF482C93)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(22),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color.fromRGBO(59, 109, 246, 0.28),
+                            blurRadius: 24,
+                            offset: Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        MdiIcons.bookOpenPageVariant,
+                        size: 38,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'StudyPlaner',
+                      style: TextStyle(
+                        color: colors.textPrimary,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ],
                 ),
-                alignment: Alignment.center,
-                child: Icon(MdiIcons.bookOpenPageVariant,
-                    size: 34, color: Colors.white),
               ),
-              const SizedBox(height: 16),
-              CircularProgressIndicator(color: colors.blue),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 28,
+                child: Text(
+                  'from roxy',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: colors.textDim,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 1.4,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -160,22 +200,61 @@ class _MainShell extends StatefulWidget {
 
 class _MainShellState extends State<_MainShell> {
   static const String _hasSeenCoachMarksKey = 'has_seen_coach_marks';
+  static const List<String> _swipeTabIds = [
+    'dashboard',
+    'focus',
+    'calendar',
+    'stats',
+    'leaderboard',
+  ];
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final GlobalKey _fabKey = GlobalKey();
   final GlobalKey _scoreKey = GlobalKey();
   final GlobalKey _focusTabKey = GlobalKey();
   final GlobalKey _menuKey = GlobalKey();
+  late final PageController _tabPageController;
 
   bool _checkedStartupOverlays = false;
   bool _showCoachMarks = false;
+  String _lastSyncedTab = 'dashboard';
 
   @override
   void initState() {
     super.initState();
+    final initialTab = context.read<AppProvider>().activeTab;
+    final initialIdx = _swipeTabIds.indexOf(initialTab);
+    _lastSyncedTab = initialTab;
+    _tabPageController = PageController(
+      initialPage: initialIdx >= 0 ? initialIdx : 0,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _maybeShowStartupOverlays();
     });
+  }
+
+  @override
+  void dispose() {
+    _tabPageController.dispose();
+    super.dispose();
+  }
+
+  void _switchToTab(AppProvider app, String tabId) {
+    final idx = _swipeTabIds.indexOf(tabId);
+    _lastSyncedTab = tabId;
+    app.setActiveTab(tabId);
+    if (idx >= 0 && _tabPageController.hasClients) {
+      final curr = (_tabPageController.page ?? _tabPageController.initialPage.toDouble()).round();
+      if ((curr - idx).abs() > 1) {
+        _tabPageController.jumpToPage(idx);
+      } else if (curr != idx) {
+        _tabPageController.animateToPage(
+          idx,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    }
   }
 
   Future<void> _maybeShowStartupOverlays() async {
@@ -238,10 +317,52 @@ class _MainShellState extends State<_MainShell> {
     } catch (_) {}
   }
 
+  Widget _wrapTabContent(Widget child) {
+    return _KeepAliveTabPage(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const UpdateBanner(),
+                child,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     final colors = app.colors;
+
+    if (!app.showProfile && _lastSyncedTab != app.activeTab) {
+      final targetIdx = _swipeTabIds.indexOf(app.activeTab);
+      _lastSyncedTab = app.activeTab;
+      if (targetIdx >= 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_tabPageController.hasClients) return;
+          final curr = (_tabPageController.page ?? _tabPageController.initialPage.toDouble()).round();
+          if (curr != targetIdx) {
+            if ((curr - targetIdx).abs() > 1) {
+              _tabPageController.jumpToPage(targetIdx);
+            } else {
+              _tabPageController.animateToPage(
+                targetIdx,
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+              );
+            }
+          }
+        });
+      }
+    }
 
     final tabs = [
       (id: 'dashboard', label: 'Tasks', icon: LucideIcons.checkSquare),
@@ -249,79 +370,15 @@ class _MainShellState extends State<_MainShell> {
       (id: 'calendar', label: 'Calendar', icon: LucideIcons.calendar),
       (id: 'stats', label: 'Stats', icon: LucideIcons.barChart2),
       (id: 'leaderboard', label: 'Rank', icon: LucideIcons.trophy),
-      (id: 'news', label: 'News', icon: LucideIcons.megaphone),
     ];
+
+    final unreadNews = app.latestUnreadNews;
 
     Widget bodyContent;
     if (app.showProfile) {
       bodyContent = ProfileScreen(onBack: () => app.setShowProfile(false));
-    } else {
-      Widget tabScreen;
-      switch (app.activeTab) {
-        case 'focus':
-          tabScreen = const FocusScreen();
-          break;
-        case 'calendar':
-          tabScreen = const CalendarScreen();
-          break;
-        case 'stats':
-          tabScreen = const StatsScreen();
-          break;
-        case 'uniselector':
-          tabScreen = Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: InkWell(
-                    onTap: () => app.setActiveTab('dashboard'),
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 40),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: colors.bgCard,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(color: colors.border),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(LucideIcons.arrowLeft,
-                              size: 14, color: colors.blue),
-                          const SizedBox(width: 7),
-                          Text(
-                            'Back to Tasks',
-                            style: TextStyle(
-                              color: colors.blue,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const UniSelectorScreen(),
-            ],
-          );
-          break;
-        case 'leaderboard':
-          tabScreen = const LeaderboardScreen();
-          break;
-        case 'news':
-          tabScreen = const NewsScreen();
-          break;
-        case 'dashboard':
-        default:
-          tabScreen = const TasksScreen();
-      }
-
+    } else if (app.activeTab == 'uniselector' || app.activeTab == 'news') {
+      final isUni = app.activeTab == 'uniselector';
       bodyContent = SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
         child: Center(
@@ -331,11 +388,68 @@ class _MainShellState extends State<_MainShell> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const UpdateBanner(),
-                tabScreen,
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: InkWell(
+                      onTap: () => _switchToTab(app, 'dashboard'),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 40),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: colors.bgCard,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          border: Border.all(color: colors.border),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(LucideIcons.arrowLeft,
+                                size: 14, color: colors.blue),
+                            const SizedBox(width: 7),
+                            Text(
+                              'Back to Tasks',
+                              style: TextStyle(
+                                color: colors.blue,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                isUni ? const UniSelectorScreen() : const NewsScreen(),
               ],
             ),
           ),
         ),
+      );
+    } else {
+      bodyContent = PageView(
+        controller: _tabPageController,
+        physics: const PageScrollPhysics(),
+        onPageChanged: (idx) {
+          if (idx >= 0 && idx < _swipeTabIds.length) {
+            final nextId = _swipeTabIds[idx];
+            if (app.activeTab != nextId) {
+              _lastSyncedTab = nextId;
+              app.setActiveTab(nextId);
+            }
+          }
+        },
+        children: [
+          _wrapTabContent(const TasksScreen()),
+          _wrapTabContent(const FocusScreen()),
+          _wrapTabContent(const CalendarScreen()),
+          _wrapTabContent(const StatsScreen()),
+          _wrapTabContent(const LeaderboardScreen()),
+        ],
       );
     }
 
@@ -371,14 +485,11 @@ class _MainShellState extends State<_MainShell> {
                 child: Row(
                   children: tabs.map((tab) {
                     final active = app.activeTab == tab.id;
-                    final showDot = (tab.id == 'news' && app.hasUnreadNews) ||
-                        (tab.id == 'focus' && app.focusRunning);
-                    final dotColor =
-                        tab.id == 'focus' ? colors.green : colors.red;
+                    final showDot = tab.id == 'focus' && app.focusRunning;
                     return Expanded(
                       child: InkWell(
                         key: tab.id == 'focus' ? _focusTabKey : null,
-                        onTap: () => app.setActiveTab(tab.id),
+                        onTap: () => _switchToTab(app, tab.id),
                         borderRadius: BorderRadius.circular(AppRadius.md),
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 7),
@@ -398,19 +509,19 @@ class _MainShellState extends State<_MainShell> {
                                     color:
                                         active ? colors.blue : colors.textMuted,
                                   ),
-                                    if (showDot)
-                                      Positioned(
-                                        top: -2,
-                                        right: -4,
-                                        child: Container(
-                                          width: 7,
-                                          height: 7,
-                                          decoration: BoxDecoration(
-                                            color: dotColor,
-                                            shape: BoxShape.circle,
-                                          ),
+                                  if (showDot)
+                                    Positioned(
+                                      top: -2,
+                                      right: -4,
+                                      child: Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          color: colors.green,
+                                          shape: BoxShape.circle,
                                         ),
                                       ),
+                                    ),
                                 ],
                               ),
                               const SizedBox(height: 3),
@@ -448,77 +559,80 @@ class _MainShellState extends State<_MainShell> {
                 color: colors.bgCard,
                 border: Border(bottom: BorderSide(color: colors.border)),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF3B6DF6), Color(0xFF482C93)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(MdiIcons.bookOpenPageVariant,
-                        size: 20, color: Colors.white),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Study Planner',
-                          style: TextStyle(
-                            color: colors.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.2,
+                  Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF3B6DF6), Color(0xFF482C93)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
                           ),
+                          borderRadius: BorderRadius.circular(11),
                         ),
-                        if (app.isOffline || app.pendingSyncCount > 0)
-                          Row(
-                            children: [
-                              Icon(
-                                app.isOffline
-                                    ? MdiIcons.cloudOffOutline
-                                    : MdiIcons.cloudSyncOutline,
-                                size: 11,
-                                color: app.isOffline
-                                    ? colors.orange
-                                    : colors.blue,
+                        alignment: Alignment.center,
+                        child: Icon(MdiIcons.bookOpenPageVariant,
+                            size: 20, color: Colors.white),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Study Planner',
+                              style: TextStyle(
+                                color: colors.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.2,
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                app.isOffline
-                                    ? 'Offline (${app.pendingSyncCount} pending)'
-                                    : 'Syncing ${app.pendingSyncCount}...',
-                                style: TextStyle(
-                                  color: app.isOffline
-                                      ? colors.orange
-                                      : colors.blue,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                            ),
+                            if (app.isOffline || app.pendingSyncCount > 0)
+                              Row(
+                                children: [
+                                  Icon(
+                                    app.isOffline
+                                        ? MdiIcons.cloudOffOutline
+                                        : MdiIcons.cloudSyncOutline,
+                                    size: 11,
+                                    color: app.isOffline
+                                        ? colors.orange
+                                        : colors.blue,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    app.isOffline
+                                        ? 'Offline (${app.pendingSyncCount} pending)'
+                                        : 'Syncing ${app.pendingSyncCount}...',
+                                    style: TextStyle(
+                                      color: app.isOffline
+                                          ? colors.orange
+                                          : colors.blue,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                  // CLICKABLE SCORE INDICATOR -> SCORE & BADGES SCREEN
-                  InkWell(
-                    key: _scoreKey,
-                    onTap: () => ScoreBadgesScreen.open(context),
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: colors.goldBg,
+                          ],
+                        ),
+                      ),
+                      // CLICKABLE SCORE INDICATOR -> SCORE & BADGES SCREEN
+                      InkWell(
+                        key: _scoreKey,
+                        onTap: () => ScoreBadgesScreen.open(context),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: colors.goldBg,
                         borderRadius: BorderRadius.circular(AppRadius.pill),
                         border: Border.all(color: colors.goldBorder),
                       ),
@@ -574,6 +688,75 @@ class _MainShellState extends State<_MainShell> {
                       ),
                     ),
                   ),
+                    ],
+                  ),
+                  if (app.hasUnreadNews && unreadNews != null) ...[
+                    const SizedBox(height: 8),
+                    InkWell(
+                      onTap: () async {
+                        final id = unreadNews['id']?.toString() ?? '';
+                        await NewsDetailDialog.show(
+                          context,
+                          unreadNews,
+                          onOpenAllNews: () => app.setActiveTab('news'),
+                        );
+                        if (id.isNotEmpty) {
+                          await app.markNewsItemRead(id);
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: colors.blueBg,
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                          border: Border.all(color: colors.blueBorder),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                color: colors.red,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                            Icon(LucideIcons.megaphone,
+                                size: 13, color: colors.blue),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                unreadNews['title']?.toString() ??
+                                    'New StudyPlaner Announcement',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: colors.blueLight,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Read',
+                              style: TextStyle(
+                                color: colors.blue,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(LucideIcons.chevronRight,
+                                size: 13, color: colors.blue),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -706,5 +889,25 @@ class _MainShellState extends State<_MainShell> {
           ),
       ],
     );
+  }
+}
+
+class _KeepAliveTabPage extends StatefulWidget {
+  final Widget child;
+  const _KeepAliveTabPage({required this.child});
+
+  @override
+  State<_KeepAliveTabPage> createState() => _KeepAliveTabPageState();
+}
+
+class _KeepAliveTabPageState extends State<_KeepAliveTabPage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../utils/helpers.dart';
+import 'class_dropdown_selector.dart';
 
 String _offsetDateStr(int daysFromToday) {
   final d = DateTime.now().add(Duration(days: daysFromToday));
@@ -49,10 +50,6 @@ class _AddTaskWizardModalState extends State<AddTaskWizardModal> {
   String _selectedClass = '';
   late String _deadline;
 
-  bool _addingClass = false;
-  final _newClassCtrl = TextEditingController();
-  bool _savingClass = false;
-
   bool _reminderEnabled = false;
   late String _reminderDate;
   String _reminderTime = '09:00';
@@ -79,7 +76,6 @@ class _AddTaskWizardModalState extends State<AddTaskWizardModal> {
     _closeTimer?.cancel();
     _titleCtrl.dispose();
     _titleFocus.dispose();
-    _newClassCtrl.dispose();
     _newSubtaskCtrl.dispose();
     super.dispose();
   }
@@ -109,27 +105,6 @@ class _AddTaskWizardModalState extends State<AddTaskWizardModal> {
       _reminderTime = _getDefaultReminderTime(baseDate);
       _reminderEnabled = true;
     });
-  }
-
-  Future<void> _handleQuickAddClass(AppProvider app) async {
-    final clean = _newClassCtrl.text.trim();
-    if (clean.isEmpty) return;
-    setState(() {
-      _savingClass = true;
-      _error = '';
-    });
-    try {
-      await app.addClass(clean);
-      setState(() {
-        _selectedClass = clean;
-        _newClassCtrl.clear();
-        _addingClass = false;
-      });
-    } catch (err) {
-      setState(() => _error = err.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _savingClass = false);
-    }
   }
 
   void _handleAddSubtask() {
@@ -396,132 +371,10 @@ class _AddTaskWizardModalState extends State<AddTaskWizardModal> {
                           ),
                         ),
                         const SizedBox(height: 14),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'CLASS / SUBJECT',
-                              style: TextStyle(
-                                color: colors.textMuted,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
-                            InkWell(
-                              onTap: () => setState(() => _addingClass = !_addingClass),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      _addingClass ? LucideIcons.x : LucideIcons.plus,
-                                      size: 12,
-                                      color: colors.blue,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      _addingClass ? 'Close' : 'New class',
-                                      style: TextStyle(
-                                        color: colors.blue,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (_addingClass) ...[
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _newClassCtrl,
-                                  maxLength: 30,
-                                  onSubmitted: (_) => _handleQuickAddClass(app),
-                                  style: TextStyle(color: colors.textPrimary, fontSize: 14),
-                                  decoration: InputDecoration(
-                                    counterText: '',
-                                    hintText: 'e.g. Physics',
-                                    hintStyle: TextStyle(color: colors.textDim),
-                                    filled: true,
-                                    fillColor: colors.bgInput,
-                                    contentPadding: const EdgeInsets.symmetric(
-                                        horizontal: 14, vertical: 12),
-                                    enabledBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(AppRadius.md),
-                                      borderSide: BorderSide(color: colors.border),
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(AppRadius.md),
-                                      borderSide: BorderSide(color: colors.blue),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              ElevatedButton(
-                                onPressed:
-                                    _savingClass ? null : () => _handleQuickAddClass(app),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: colors.blue,
-                                  foregroundColor: Colors.white,
-                                  minimumSize: const Size(0, 46),
-                                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(AppRadius.md),
-                                  ),
-                                ),
-                                child: _savingClass
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white,
-                                        ),
-                                      )
-                                    : const Text(
-                                        'Add',
-                                        style: TextStyle(
-                                            fontSize: 13, fontWeight: FontWeight.w700),
-                                      ),
-                              ),
-                            ],
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              _ClassChip(
-                                active: _selectedClass.isEmpty,
-                                icon: MdiIcons.bookOutline,
-                                label: 'No class',
-                                colors: colors,
-                                onTap: () => setState(() => _selectedClass = ''),
-                              ),
-                              ...app.allClasses.map((cls) {
-                                final name = cls['name']?.toString() ?? '';
-                                final active = _selectedClass == name;
-                                return _ClassChip(
-                                  active: active,
-                                  icon: LucideIcons.graduationCap,
-                                  label: name,
-                                  colors: colors,
-                                  iconColor: active ? Colors.white : colors.blueLight,
-                                  onTap: () => setState(() => _selectedClass = name),
-                                );
-                              }),
-                            ],
-                          ),
+                        ClassDropdownSelector(
+                          selectedClass: _selectedClass,
+                          onChanged: (val) =>
+                              setState(() => _selectedClass = val),
                         ),
                         const SizedBox(height: 16),
                         Text(
@@ -1099,62 +952,6 @@ class _AddTaskWizardModalState extends State<AddTaskWizardModal> {
                     ],
                   ),
                 ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ClassChip extends StatelessWidget {
-  final bool active;
-  final IconData icon;
-  final String label;
-  final AppColors colors;
-  final Color? iconColor;
-  final VoidCallback onTap;
-
-  const _ClassChip({
-    required this.active,
-    required this.icon,
-    required this.label,
-    required this.colors,
-    this.iconColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-          decoration: BoxDecoration(
-            color: active ? colors.blue : colors.bgInput,
-            borderRadius: BorderRadius.circular(AppRadius.pill),
-            border: Border.all(color: active ? colors.blue : colors.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 13,
-                color: iconColor ?? (active ? Colors.white : colors.textMuted),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  color: active ? Colors.white : colors.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

@@ -20,6 +20,30 @@ String getTimeStrFromDate(DateTime date) {
   return '$h:$m';
 }
 
+DateTime? parseExamDateLocal(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final dateOnlyMatch = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(trimmed);
+  if (dateOnlyMatch != null) {
+    final y = int.tryParse(dateOnlyMatch.group(1)!);
+    final m = int.tryParse(dateOnlyMatch.group(2)!);
+    final d = int.tryParse(dateOnlyMatch.group(3)!);
+    if (y != null && m != null && d != null) {
+      return DateTime(y, m, d);
+    }
+  }
+  final parsed = DateTime.tryParse(trimmed)?.toLocal();
+  if (parsed == null) return null;
+  return DateTime(parsed.year, parsed.month, parsed.day);
+}
+
+String normalizeExamDateStr(String? raw) {
+  final dt = parseExamDateLocal(raw);
+  if (dt == null) return '';
+  return getDateStrFromDate(dt);
+}
+
 String? buildReminderIso(String? dateStr, [String timeStr = '09:00']) {
   if (dateStr == null || dateStr.isEmpty) return null;
   final parts = dateStr.split('-').map((e) => int.tryParse(e)).toList();

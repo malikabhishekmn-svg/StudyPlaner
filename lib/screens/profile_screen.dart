@@ -7,8 +7,12 @@ import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../services/notification_service.dart';
 import '../utils/helpers.dart';
+import '../utils/uni_selector_data.dart';
+import '../utils/z_score_calculator.dart';
+import '../widgets/al_profile_editor_modal.dart';
 import '../widgets/avatar_view.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/graphical_badge.dart';
 import '../widgets/news_modals.dart';
 import '../widgets/notification_tone_modal.dart';
 import '../widgets/profile_modals.dart';
@@ -271,6 +275,13 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 10),
+                if (app.latestUnlockedBadge != null) ...[
+                  LatestBadgePill(
+                    achievement: app.latestUnlockedBadge!,
+                    colors: colors,
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Text(
                   'TAP AVATAR TO CHANGE',
                   style: TextStyle(
@@ -322,59 +333,73 @@ class ProfileScreen extends StatelessWidget {
                     ),
                   )
                 else
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 10,
-                    runSpacing: 6,
+                  Column(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: colors.goldBg,
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                          border: Border.all(color: colors.goldBorder),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(LucideIcons.alertTriangle,
-                                size: 12, color: colors.goldLight),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Email not verified',
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 10,
+                        runSpacing: 6,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: colors.goldBg,
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.pill),
+                              border: Border.all(color: colors.goldBorder),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(LucideIcons.alertTriangle,
+                                    size: 12, color: colors.goldLight),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Email not verified',
+                                  style: TextStyle(
+                                    color: colors.goldLight,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          InkWell(
+                            onTap: app.resendVerification,
+                            child: Text(
+                              'Resend',
                               style: TextStyle(
-                                color: colors.goldLight,
+                                color: colors.blue,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
+                                decoration: TextDecoration.underline,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                      InkWell(
-                        onTap: app.resendVerification,
-                        child: Text(
-                          'Resend',
-                          style: TextStyle(
-                            color: colors.blue,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            decoration: TextDecoration.underline,
                           ),
-                        ),
-                      ),
-                      InkWell(
-                        onTap: app.refreshUser,
-                        child: Text(
-                          'Refresh',
-                          style: TextStyle(
-                            color: colors.blue,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            decoration: TextDecoration.underline,
+                          InkWell(
+                            onTap: app.refreshUser,
+                            child: Text(
+                              'Refresh',
+                              style: TextStyle(
+                                color: colors.blue,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                decoration: TextDecoration.underline,
+                              ),
+                            ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'If you do not see the verification link in your Inbox, please check your Spam or Junk folder.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: colors.textMuted,
+                          fontSize: 11.5,
                         ),
                       ),
                     ],
@@ -512,7 +537,45 @@ class ProfileScreen extends StatelessWidget {
                 _InfoRow(
                     icon: LucideIcons.shield,
                     label: 'Sign-in Method',
-                    value: 'Email & Password',
+                    value: app.userProfile['authProvider'] == 'google'
+                        ? 'Google Sign-In'
+                        : 'Email & Password',
+                    colors: colors),
+                _InfoRow(
+                    icon: MdiIcons.schoolOutline,
+                    label: 'A/L Stream',
+                    value: (app.userProfile['stream']?.toString().isNotEmpty == true)
+                        ? resolveALStream(app.userProfile['stream']?.toString()).label
+                        : 'Not set',
+                    colors: colors),
+                _InfoRow(
+                    icon: LucideIcons.bookOpen,
+                    label: 'A/L Subjects',
+                    value: ((app.userProfile['subjects'] as List?)?.length == 3)
+                        ? resolveUserALSubjects(
+                            app.userProfile['stream']?.toString(),
+                            app.userProfile['subjects'] as List<dynamic>?,
+                          ).map((s) => s.name).join(', ')
+                        : 'Not set',
+                    colors: colors),
+                _InfoRow(
+                    icon: LucideIcons.mapPin,
+                    label: 'Exam District',
+                    value: (app.userProfile['district']?.toString().isNotEmpty == true)
+                        ? sriLankaDistricts
+                            .firstWhere(
+                              (d) => d.id == app.userProfile['district'].toString(),
+                              orElse: () => sriLankaDistricts.first,
+                            )
+                            .name
+                        : 'Not set',
+                    colors: colors),
+                _InfoRow(
+                    icon: MdiIcons.cakeVariantOutline,
+                    label: 'Birthday',
+                    value: (app.userProfile['birthday']?.toString().isNotEmpty == true)
+                        ? app.userProfile['birthday'].toString()
+                        : 'Not set',
                     colors: colors),
                 _InfoRow(
                   icon: LucideIcons.calendar,
@@ -542,6 +605,13 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 10),
+                _ActionMenuRow(
+                  icon: MdiIcons.accountEditOutline,
+                  title: 'Edit Profile & A/L Details',
+                  desc: 'Name, Photo, Birthday, Exam Date, Stream, Subjects & District',
+                  onTap: () => ALProfileEditorModal.show(context),
+                  colors: colors,
+                ),
                 _ActionMenuRow(
                   icon: LucideIcons.userCheck,
                   title: 'Edit Display Name',

@@ -1,11 +1,18 @@
+import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:provider/provider.dart';
+import '../constants/game_config.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
+import '../utils/uni_selector_data.dart';
+import '../utils/z_score_calculator.dart';
+import '../widgets/al_profile_editor_modal.dart';
+import '../widgets/avatar_view.dart';
 import '../widgets/glass_card.dart';
 
 class AuthScreen extends StatefulWidget {
@@ -35,7 +42,15 @@ class _AuthScreenState extends State<AuthScreen> {
   final _signupNameCtrl = TextEditingController();
   final _signupEmailCtrl = TextEditingController();
   final _signupPwCtrl = TextEditingController();
+  final _signupConfirmPwCtrl = TextEditingController();
   bool _showSignupPw = false;
+  bool _showSignupConfirmPw = false;
+  String _signupPhotoUri = '';
+  String _signupBirthday = '';
+  String _signupExamDate = '';
+  String _signupStreamId = alStreams.first.id;
+  List<String> _signupSubjectIds = List<String>.from(alStreams.first.defaultSubjects);
+  String _signupDistrictId = sriLankaDistricts.first.id;
 
   bool _acceptedTerms = false;
   late final TapGestureRecognizer _termsTap;
@@ -76,7 +91,56 @@ class _AuthScreenState extends State<AuthScreen> {
     _signupNameCtrl.dispose();
     _signupEmailCtrl.dispose();
     _signupPwCtrl.dispose();
+    _signupConfirmPwCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickSignupPhoto() async {
+    try {
+      final picker = ImagePicker();
+      final xfile = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 45,
+      );
+      if (xfile == null) return;
+      final bytes = await xfile.readAsBytes();
+      final dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      if (dataUri.length > 900000) {
+        if (mounted) {
+          setState(() => _authError = 'Photo too large. Choose a smaller photo.');
+        }
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _signupPhotoUri = dataUri;
+          _authError = '';
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _authError = 'Could not load photo: $e');
+    }
+  }
+
+  Future<void> _handleGoogleAuth(AppProvider app) async {
+    setState(() => _authError = '');
+    if (!_acceptedTerms) {
+      setState(() => _authError =
+          'Please accept the Terms & Conditions and Privacy Policy to continue.');
+      return;
+    }
+    setState(() => _submitting = true);
+    try {
+      await app.signInWithGoogle();
+    } on FirebaseAuthException catch (err) {
+      if (mounted) setState(() => _authError = err.message ?? err.code);
+    } catch (err) {
+      if (mounted) setState(() => _authError = err.toString());
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   void _goToPage(int page) {
@@ -144,12 +208,35 @@ class _AuthScreenState extends State<AuthScreen> {
       setState(() => _authError = 'Password must be at least 6 characters.');
       return;
     }
+    if (_signupPwCtrl.text != _signupConfirmPwCtrl.text) {
+      setState(() => _authError = 'Passwords do not match.');
+      return;
+    }
+    if (_signupBirthday.isEmpty) {
+      setState(() => _authError = 'Please select your birthday.');
+      return;
+    }
+    if (_signupExamDate.isEmpty) {
+      setState(() => _authError = 'Please select your target A/L exam date.');
+      return;
+    }
     setState(() => _submitting = true);
     try {
-      await app.signup(_signupNameCtrl.text, emailAddr, _signupPwCtrl.text);
+      await app.signup(
+        _signupNameCtrl.text,
+        emailAddr,
+        _signupPwCtrl.text,
+        birthday: _signupBirthday,
+        examDateValue: _signupExamDate,
+        streamId: _signupStreamId,
+        subjects: _signupSubjectIds,
+        districtId: _signupDistrictId,
+        avatarDataUri: _signupPhotoUri.isNotEmpty ? _signupPhotoUri : null,
+      );
       _signupNameCtrl.clear();
       _signupEmailCtrl.clear();
       _signupPwCtrl.clear();
+      _signupConfirmPwCtrl.clear();
       if (mounted) {
         _showVerifyModal(context, app, emailAddr);
       }
@@ -429,7 +516,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     border: Border.all(color: colors.goldBorder),
                   ),
                   child: Text(
-                    'Important: Check your Inbox and Spam folder. The link expires in 1 hour.',
+                    'If you do not see the verification link in your Inbox, please check your Spam or Junk folder. The link expires in 1 hour.',
                     style: TextStyle(
                       color: colors.goldLight,
                       fontSize: 12,
@@ -912,7 +999,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'v2.2.4',
+                              'v2.2.5',
                               style: TextStyle(
                                 color: colors.textPrimary,
                                 fontSize: 16,
@@ -1274,22 +1361,105 @@ class _AuthScreenState extends State<AuthScreen> {
                                       color: Colors.white,
                                     ),
                                   )
-                                : const Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                  : const Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Icon(LucideIcons.logIn, size: 15),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'Login',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 15,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                          ),
+                          const SizedBox(height: 10),
+                          _buildGoogleButton(app, colors),
+                        ] else ...[
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: colors.bgInput,
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              border: Border.all(color: colors.border),
+                            ),
+                            child: Row(
+                              children: [
+                                AvatarView(
+                                  avatar: _signupPhotoUri.isNotEmpty
+                                      ? _signupPhotoUri
+                                      : defaultAvatar,
+                                  avatarType: _signupPhotoUri.isNotEmpty
+                                      ? 'photo'
+                                      : 'icon',
+                                  size: 48,
+                                  borderColor: colors.blueBorder,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Icon(LucideIcons.logIn, size: 15),
-                                      SizedBox(width: 8),
                                       Text(
-                                        'Login',
+                                        'Profile Photo (Optional)',
                                         style: TextStyle(
+                                          color: colors.textPrimary,
+                                          fontSize: 13,
                                           fontWeight: FontWeight.w700,
-                                          fontSize: 15,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        _signupPhotoUri.isNotEmpty
+                                            ? 'Photo attached'
+                                            : 'Default student avatar will be used',
+                                        style: TextStyle(
+                                          color: colors.textMuted,
+                                          fontSize: 11.5,
                                         ),
                                       ),
                                     ],
                                   ),
+                                ),
+                                InkWell(
+                                  onTap: _submitting ? null : _pickSignupPhoto,
+                                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: colors.blueBg,
+                                      borderRadius:
+                                          BorderRadius.circular(AppRadius.sm),
+                                      border: Border.all(color: colors.blueBorder),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(LucideIcons.camera,
+                                            size: 13, color: colors.blue),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          _signupPhotoUri.isNotEmpty
+                                              ? 'Change'
+                                              : 'Upload',
+                                          style: TextStyle(
+                                            color: colors.blue,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ] else ...[
+                          const SizedBox(height: 12),
                           _AuthInput(
                             controller: _signupNameCtrl,
                             icon: LucideIcons.user,
@@ -1322,6 +1492,98 @@ class _AuthScreenState extends State<AuthScreen> {
                                 color: colors.textMuted,
                               ),
                             ),
+                          ),
+                          const SizedBox(height: 12),
+                          _AuthInput(
+                            controller: _signupConfirmPwCtrl,
+                            icon: LucideIcons.shieldCheck,
+                            hint: 'Confirm password',
+                            obscure: !_showSignupConfirmPw,
+                            colors: colors,
+                            suffix: IconButton(
+                              onPressed: () => setState(() =>
+                                  _showSignupConfirmPw = !_showSignupConfirmPw),
+                              icon: Icon(
+                                _showSignupConfirmPw
+                                    ? LucideIcons.eyeOff
+                                    : LucideIcons.eye,
+                                size: 16,
+                                color: colors.textMuted,
+                              ),
+                            ),
+                          ),
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: _signupConfirmPwCtrl,
+                            builder: (_, confirmVal, __) {
+                              if (confirmVal.text.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              final matches =
+                                  confirmVal.text == _signupPwCtrl.text;
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 6, left: 4),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      matches
+                                          ? LucideIcons.checkCircle2
+                                          : LucideIcons.alertCircle,
+                                      size: 13,
+                                      color: matches ? colors.green : colors.red,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      matches
+                                          ? 'Passwords match'
+                                          : 'Passwords do not match',
+                                      style: TextStyle(
+                                        color:
+                                            matches ? colors.green : colors.red,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          ALProfileFieldsSection(
+                            birthday: _signupBirthday,
+                            examDate: _signupExamDate,
+                            streamId: _signupStreamId,
+                            subjectIds: _signupSubjectIds,
+                            districtId: _signupDistrictId,
+                            colors: colors,
+                            onPickBirthday: (d) =>
+                                setState(() => _signupBirthday = d),
+                            onPickExamDate: (d) =>
+                                setState(() => _signupExamDate = d),
+                            onChangeStream: (nextId) {
+                              final stream = resolveALStream(nextId);
+                              setState(() {
+                                _signupStreamId = stream.id;
+                                _signupSubjectIds =
+                                    List<String>.from(stream.defaultSubjects);
+                              });
+                            },
+                            onChangeSubject: (slotIdx, subId) {
+                              setState(() {
+                                final updated =
+                                    List<String>.from(_signupSubjectIds);
+                                final existingIdx = updated.indexOf(subId);
+                                if (existingIdx != -1 &&
+                                    existingIdx != slotIdx) {
+                                  final prev = updated[slotIdx];
+                                  updated[existingIdx] = prev;
+                                }
+                                updated[slotIdx] = subId;
+                                _signupSubjectIds = updated;
+                              });
+                            },
+                            onChangeDistrict: (d) =>
+                                setState(() => _signupDistrictId = d),
                           ),
                           const SizedBox(height: 12),
                           _buildTermsCheckbox(colors),
@@ -1369,6 +1631,8 @@ class _AuthScreenState extends State<AuthScreen> {
                                     ],
                                   ),
                           ),
+                          const SizedBox(height: 10),
+                          _buildGoogleButton(app, colors),
                         ],
                       ],
                     ),
@@ -1376,6 +1640,61 @@ class _AuthScreenState extends State<AuthScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildGoogleButton(AppProvider app, AppColors colors) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Divider(color: colors.border, height: 1)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Text(
+                'OR',
+                style: TextStyle(
+                  color: colors.textMuted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Expanded(child: Divider(color: colors.border, height: 1)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: (_submitting || !_acceptedTerms)
+              ? null
+              : () => _handleGoogleAuth(app),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(48),
+            backgroundColor: colors.bgInput,
+            foregroundColor: colors.textPrimary,
+            disabledForegroundColor: colors.textDim,
+            side: BorderSide(
+              color: _acceptedTerms ? colors.borderActive : colors.border,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+            ),
+          ),
+          icon: Icon(
+            MdiIcons.google,
+            size: 18,
+            color: _acceptedTerms ? colors.blue : colors.textDim,
+          ),
+          label: const Text(
+            'Continue with Google',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 14.5,
+            ),
+          ),
+        ),
+      ],
     );
   }
 

@@ -185,13 +185,9 @@ class WidgetService {
       storedHealth: treeHealth,
     );
     final calendar = buildCalendarWeeks(allTasks);
-    String examDateStr = '';
-    if (examDate != null && examDate.isNotEmpty) {
-      final parsedExam = DateTime.tryParse(examDate)?.toLocal();
-      if (parsedExam != null) {
-        examDateStr = getDateStrFromDate(parsedExam);
-      }
-    }
+    final parsedExamDate = parseExamDateLocal(examDate);
+    final examDateStr =
+        parsedExamDate != null ? getDateStrFromDate(parsedExamDate) : '';
     calendar['examDateStr'] = examDateStr;
 
     final completedCount = math.max(0, allTasks.length - pending.length);
@@ -206,7 +202,10 @@ class WidgetService {
       'countdown': {
         'primaryText': countdown.primaryText,
         'secondaryText': countdown.secondaryText,
-        'examDateIso': examDate ?? '',
+        'examDateIso': examDateStr,
+        'examYear': parsedExamDate?.year ?? 0,
+        'examMonth': parsedExamDate?.month ?? 0,
+        'examDay': parsedExamDate?.day ?? 0,
         'examDisplayMode': examDisplayMode,
         'treeStage': tree.stage,
         'treeHealth': tree.health,
@@ -248,10 +247,20 @@ class WidgetService {
       'style': widgetStyle ?? 'modern',
     };
 
+    final countdownMap = Map<String, dynamic>.from(payload['countdown'] as Map);
+    final examYear = (countdownMap['examYear'] as num?)?.toInt() ?? 0;
+    final examMonth = (countdownMap['examMonth'] as num?)?.toInt() ?? 0;
+    final examDay = (countdownMap['examDay'] as num?)?.toInt() ?? 0;
+    final examDateIsoOnly = countdownMap['examDateIso']?.toString() ?? '';
+
     String resolvedThemeMode = appThemeMode == 'light' ? 'light' : 'dark';
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(widgetTasksSnapshotKey, jsonEncode(payload));
+      await prefs.setInt('exam_year', examYear);
+      await prefs.setInt('exam_month', examMonth);
+      await prefs.setInt('exam_day', examDay);
+      await prefs.setString('exam_date_iso', examDateIsoOnly);
       if (appThemeMode == null) {
         resolvedThemeMode =
             prefs.getString('studyPlannerThemeMode') == 'light' ? 'light' : 'dark';
@@ -293,7 +302,23 @@ class WidgetService {
         ),
         HomeWidget.saveWidgetData<String>(
           'widget_exam_date_iso',
-          examDate ?? '',
+          examDateIsoOnly,
+        ),
+        HomeWidget.saveWidgetData<String>(
+          'exam_date_iso',
+          examDateIsoOnly,
+        ),
+        HomeWidget.saveWidgetData<int>(
+          'exam_year',
+          examYear,
+        ),
+        HomeWidget.saveWidgetData<int>(
+          'exam_month',
+          examMonth,
+        ),
+        HomeWidget.saveWidgetData<int>(
+          'exam_day',
+          examDay,
         ),
         HomeWidget.saveWidgetData<int>(
           'widget_tree_health',

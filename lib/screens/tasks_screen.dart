@@ -7,6 +7,7 @@ import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../utils/helpers.dart';
 import '../widgets/add_task_wizard_modal.dart';
+import '../widgets/al_profile_editor_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/task_card.dart';
 import '../widgets/task_modals.dart';
@@ -200,6 +201,7 @@ class _TasksScreenState extends State<TasksScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const CompleteProfileHomeCard(),
         // COMPACT QUICK CONTROLS BAR
         GlassCard(
           margin: const EdgeInsets.only(bottom: 12),
@@ -263,36 +265,6 @@ class _TasksScreenState extends State<TasksScreen> {
                       const SizedBox(width: 6),
                       Text(
                         'Classes',
-                        style: TextStyle(
-                          color: colors.textSecondary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              InkWell(
-                onTap: app.clearCompletedTasks,
-                borderRadius: BorderRadius.circular(AppRadius.md),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 42),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 9),
-                  decoration: BoxDecoration(
-                    color: colors.bgInput,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    border: Border.all(color: colors.border),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(LucideIcons.checkCheck,
-                          size: 13, color: colors.textSecondary),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Clear Done',
                         style: TextStyle(
                           color: colors.textSecondary,
                           fontSize: 12,

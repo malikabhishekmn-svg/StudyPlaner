@@ -7,6 +7,7 @@ import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../utils/helpers.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/graphical_badge.dart';
 
 class ScoreBadgesScreen extends StatelessWidget {
   const ScoreBadgesScreen({super.key});
@@ -314,13 +315,15 @@ class ScoreBadgesScreen extends StatelessWidget {
                             crossAxisCount: 2,
                             crossAxisSpacing: 10,
                             mainAxisSpacing: 10,
-                            childAspectRatio: 0.9,
+                            childAspectRatio: 0.82,
                           ),
                           itemCount: achievements.length,
                           itemBuilder: (context, idx) {
                             final ach = achievements[idx];
                             final isUnlocked =
                                 app.unlockedAchievements.contains(ach.id);
+                            final tierVisual =
+                                getBadgeTierVisual(resolveBadgeTier(ach.id));
                             return Container(
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
@@ -330,37 +333,31 @@ class ScoreBadgesScreen extends StatelessWidget {
                                     BorderRadius.circular(AppRadius.lg),
                                 border: Border.all(
                                   color: isUnlocked
-                                      ? colors.goldBorder
+                                      ? tierVisual.primary.withOpacity(0.5)
                                       : colors.border,
                                 ),
                               ),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Container(
-                                    width: 50,
-                                    height: 50,
-                                    margin: const EdgeInsets.only(bottom: 10),
-                                    decoration: BoxDecoration(
+                                  GraphicalBadgeEmblem(
+                                    achievement: ach,
+                                    unlocked: isUnlocked,
+                                    size: 56,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    tierVisual.label.toUpperCase(),
+                                    style: TextStyle(
                                       color: isUnlocked
-                                          ? ach.color.withOpacity(0.14)
-                                          : colors.bgCard,
-                                      borderRadius: BorderRadius.circular(15),
-                                      border: Border.all(
-                                        color: isUnlocked
-                                            ? ach.color.withOpacity(0.45)
-                                            : colors.border,
-                                      ),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Icon(
-                                      resolveMdiIcon(ach.icon),
-                                      size: 25,
-                                      color: isUnlocked
-                                          ? ach.color
+                                          ? tierVisual.primary
                                           : colors.textDim,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.9,
                                     ),
                                   ),
+                                  const SizedBox(height: 2),
                                   Text(
                                     ach.name,
                                     textAlign: TextAlign.center,

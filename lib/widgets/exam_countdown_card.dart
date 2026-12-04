@@ -326,24 +326,19 @@ class _ExamConfigDialog extends StatefulWidget {
 
 class _ExamConfigDialogState extends State<_ExamConfigDialog> {
   late String _dateStr;
-  late String _timeStr;
   late String _mode;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    final dt = widget.initialExamDate != null
-        ? DateTime.tryParse(widget.initialExamDate!)?.toLocal()
-        : null;
+    final dt = parseExamDateLocal(widget.initialExamDate);
     if (dt != null) {
       _dateStr = getDateStrFromDate(dt);
-      _timeStr = getTimeStrFromDate(dt);
     } else {
       final def = DateTime.now();
       final future = DateTime(def.year, def.month + 4, def.day);
       _dateStr = getDateStrFromDate(future);
-      _timeStr = '08:30';
     }
     _mode = widget.initialMode;
   }
@@ -358,21 +353,6 @@ class _ExamConfigDialogState extends State<_ExamConfigDialog> {
     );
     if (picked != null) {
       setState(() => _dateStr = getDateStrFromDate(picked));
-    }
-  }
-
-  Future<void> _pickTime() async {
-    final parts = _timeStr.split(':');
-    final initial = TimeOfDay(
-      hour: int.tryParse(parts.first) ?? 8,
-      minute: int.tryParse(parts.length > 1 ? parts[1] : '30') ?? 30,
-    );
-    final picked = await showTimePicker(context: context, initialTime: initial);
-    if (picked != null) {
-      setState(() {
-        _timeStr =
-            '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-      });
     }
   }
 
@@ -444,7 +424,7 @@ class _ExamConfigDialogState extends State<_ExamConfigDialog> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'EXAM DATE & TIME',
+                  'TARGET EXAM DATE',
                   style: TextStyle(
                     color: colors.textMuted,
                     fontSize: 11,
@@ -453,69 +433,35 @@ class _ExamConfigDialogState extends State<_ExamConfigDialog> {
                   ),
                 ),
                 const SizedBox(height: 7),
-                Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        onTap: _pickDate,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: 46),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: colors.bgInput,
-                            borderRadius: BorderRadius.circular(AppRadius.md),
-                            border: Border.all(color: colors.border),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(LucideIcons.calendar, size: 14, color: colors.blue),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '${formatDateDisplay(_dateStr)} ($_dateStr)',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: colors.textPrimary,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      onTap: _pickTime,
+                InkWell(
+                  onTap: _pickDate,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 46),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: colors.bgInput,
                       borderRadius: BorderRadius.circular(AppRadius.md),
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 46),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: colors.blueBg,
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          border: Border.all(color: colors.blueBorder),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(MdiIcons.clockOutline, size: 15, color: colors.blue),
-                            const SizedBox(width: 6),
-                            Text(
-                              formatTimeDisplay(_timeStr),
-                              style: TextStyle(
-                                color: colors.blueSoft,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      border: Border.all(color: colors.border),
                     ),
-                  ],
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.calendar, size: 14, color: colors.blue),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${formatDateDisplay(_dateStr)} ($_dateStr)',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.textPrimary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 14),
                 Text(
@@ -616,8 +562,7 @@ class _ExamConfigDialogState extends State<_ExamConfigDialog> {
                                 final navigator = Navigator.of(context);
                                 setState(() => _saving = true);
                                 try {
-                                  final iso = buildReminderIso(_dateStr, _timeStr);
-                                  await widget.onSave(iso, _mode);
+                                  await widget.onSave(_dateStr, _mode);
                                   if (mounted) navigator.pop();
                                 } finally {
                                   if (mounted) setState(() => _saving = false);

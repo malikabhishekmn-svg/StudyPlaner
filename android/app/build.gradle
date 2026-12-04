@@ -51,8 +51,8 @@ android {
         applicationId "com.roxyofficial.Studyplan"
         minSdkVersion 23
         targetSdkVersion flutter.targetSdkVersion
-        versionCode 16
-        versionName "2.2.4"
+        versionCode 17
+        versionName "2.2.5"
         multiDexEnabled true
     }
 
@@ -89,4 +89,5 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
+    implementation 'com.google.android.gms:play-services-auth:21.2.0'
 }
