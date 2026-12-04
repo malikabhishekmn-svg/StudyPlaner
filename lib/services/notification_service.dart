@@ -196,7 +196,7 @@ class NotificationService {
       await ensureTimeZoneInitialized();
 
       if (!_initialized) {
-        const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+        const androidInit = AndroidInitializationSettings('@drawable/ic_stat_notify');
         const darwinInit = DarwinInitializationSettings(
           requestAlertPermission: true,
           requestBadgePermission: false,
@@ -240,7 +240,7 @@ class NotificationService {
                 tone.id == 'notify.wav'
                     ? 'Study Reminders'
                     : 'Study Reminders (${tone.label})',
-                importance: Importance.high,
+                importance: Importance.max,
                 sound: RawResourceAndroidNotificationSound(tone.rawName),
                 enableVibration: true,
                 vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
@@ -258,7 +258,7 @@ class NotificationService {
                 tone.id == 'notify.wav'
                     ? 'Exam Alerts'
                     : 'Exam Alerts (${tone.label})',
-                importance: Importance.high,
+                importance: Importance.max,
                 sound: RawResourceAndroidNotificationSound(tone.rawName),
                 enableVibration: true,
                 vibrationPattern: Int64List.fromList([0, 260, 140, 260]),
@@ -276,7 +276,7 @@ class NotificationService {
                 tone.id == 'notify.wav'
                     ? 'Focus Timer Alerts'
                     : 'Focus Timer Alerts (${tone.label})',
-                importance: Importance.high,
+                importance: Importance.max,
                 sound: RawResourceAndroidNotificationSound(tone.rawName),
                 enableVibration: true,
                 vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
@@ -445,6 +445,27 @@ class NotificationService {
     } catch (_) {}
   }
 
+  static AndroidNotificationDetails _androidHeadsUpDetails({
+    required String channelId,
+    required String channelName,
+    required bool soundEnabled,
+    AndroidNotificationSound? sound,
+    StyleInformation? styleInformation,
+  }) {
+    return AndroidNotificationDetails(
+      channelId,
+      channelName,
+      icon: '@drawable/ic_stat_notify',
+      importance: Importance.max,
+      priority: Priority.high,
+      fullScreenIntent: false,
+      playSound: soundEnabled,
+      sound: sound,
+      enableVibration: true,
+      styleInformation: styleInformation,
+    );
+  }
+
   static Future<void> scheduleTaskReminders(
     Map<String, dynamic> task, [
     String? explicitToneId,
@@ -504,14 +525,11 @@ class NotificationService {
       reminderDate.second,
     );
     final details = NotificationDetails(
-      android: AndroidNotificationDetails(
-        channelId,
-        channelName,
-        importance: Importance.max,
-        priority: Priority.high,
-        playSound: soundEnabled,
+      android: _androidHeadsUpDetails(
+        channelId: channelId,
+        channelName: channelName,
+        soundEnabled: soundEnabled,
         sound: null, // System default notification sound
-        enableVibration: true,
       ),
       iOS: DarwinNotificationDetails(
         presentSound: soundEnabled,
@@ -612,14 +630,11 @@ class NotificationService {
             ? 'Task reminder notifications & default sound are active!'
             : 'Notification delivered (currently muted in Settings).',
         NotificationDetails(
-          android: AndroidNotificationDetails(
-            soundEnabled ? taskDefaultChannelId : 'study_reminders_silent',
-            soundEnabled ? taskDefaultChannelName : 'Study Reminders (Silent)',
-            importance: Importance.max,
-            priority: Priority.high,
-            playSound: soundEnabled,
+          android: _androidHeadsUpDetails(
+            channelId: soundEnabled ? taskDefaultChannelId : 'study_reminders_silent',
+            channelName: soundEnabled ? taskDefaultChannelName : 'Study Reminders (Silent)',
+            soundEnabled: soundEnabled,
             sound: null,
-            enableVibration: true,
           ),
           iOS: DarwinNotificationDetails(presentSound: soundEnabled),
         ),
@@ -699,16 +714,14 @@ class NotificationService {
             item.body,
             tz.TZDateTime.from(item.date, tz.local),
             NotificationDetails(
-              android: AndroidNotificationDetails(
-                channelId,
-                !soundEnabled
+              android: _androidHeadsUpDetails(
+                channelId: channelId,
+                channelName: !soundEnabled
                     ? 'Exam Alerts (Silent)'
                     : (tone.id == 'notify.wav'
                         ? 'Exam Alerts'
                         : 'Exam Alerts (${tone.label})'),
-                importance: Importance.high,
-                priority: Priority.high,
-                playSound: soundEnabled,
+                soundEnabled: soundEnabled,
                 sound: soundEnabled
                     ? RawResourceAndroidNotificationSound(tone.rawName)
                     : null,
@@ -767,16 +780,14 @@ class NotificationService {
           dailyBody,
           morning,
           NotificationDetails(
-            android: AndroidNotificationDetails(
-              channelId,
-              !soundEnabled
+            android: _androidHeadsUpDetails(
+              channelId: channelId,
+              channelName: !soundEnabled
                   ? 'Exam Alerts (Silent)'
                   : (tone.id == 'notify.wav'
                       ? 'Exam Alerts'
                       : 'Exam Alerts (${tone.label})'),
-              importance: Importance.high,
-              priority: Priority.high,
-              playSound: soundEnabled,
+              soundEnabled: soundEnabled,
               sound: soundEnabled
                   ? RawResourceAndroidNotificationSound(tone.rawName)
                   : null,
@@ -844,6 +855,7 @@ class NotificationService {
         android: AndroidNotificationDetails(
           soundEnabled ? 'daily-motivation' : 'daily_motivation_silent',
           soundEnabled ? 'Daily Motivation' : 'Daily Motivation (Silent)',
+          icon: '@drawable/ic_stat_notify',
           importance: Importance.defaultImportance,
           priority: Priority.defaultPriority,
           playSound: soundEnabled,
@@ -906,14 +918,12 @@ class NotificationService {
         'New Announcement: $title',
         body,
         NotificationDetails(
-          android: AndroidNotificationDetails(
-            soundEnabled ? 'news-updates' : 'news_updates_silent',
-            soundEnabled
+          android: _androidHeadsUpDetails(
+            channelId: soundEnabled ? 'news-updates' : 'news_updates_silent',
+            channelName: soundEnabled
                 ? 'News & Announcements'
                 : 'News & Announcements (Silent)',
-            importance: Importance.high,
-            priority: Priority.high,
-            playSound: soundEnabled,
+            soundEnabled: soundEnabled,
             sound: soundEnabled
                 ? const RawResourceAndroidNotificationSound('notify')
                 : null,
@@ -948,14 +958,12 @@ class NotificationService {
         'New Study Planner Update Available!',
         'Version $latestVersion is out now.$extra',
         NotificationDetails(
-          android: AndroidNotificationDetails(
-            soundEnabled ? 'news-updates' : 'news_updates_silent',
-            soundEnabled
+          android: _androidHeadsUpDetails(
+            channelId: soundEnabled ? 'news-updates' : 'news_updates_silent',
+            channelName: soundEnabled
                 ? 'News & Announcements'
                 : 'News & Announcements (Silent)',
-            importance: Importance.high,
-            priority: Priority.high,
-            playSound: soundEnabled,
+            soundEnabled: soundEnabled,
             sound: soundEnabled
                 ? const RawResourceAndroidNotificationSound('notify')
                 : null,
@@ -996,16 +1004,14 @@ class NotificationService {
         'Focus Timer Complete',
         body,
         NotificationDetails(
-          android: AndroidNotificationDetails(
-            channelId,
-            !soundEnabled
+          android: _androidHeadsUpDetails(
+            channelId: channelId,
+            channelName: !soundEnabled
                 ? 'Focus Timer Alerts (Silent)'
                 : (tone.id == 'notify.wav'
                     ? 'Focus Timer Alerts'
                     : 'Focus Timer Alerts (${tone.label})'),
-            importance: Importance.high,
-            priority: Priority.high,
-            playSound: soundEnabled,
+            soundEnabled: soundEnabled,
             sound: soundEnabled
                 ? RawResourceAndroidNotificationSound(tone.rawName)
                 : null,

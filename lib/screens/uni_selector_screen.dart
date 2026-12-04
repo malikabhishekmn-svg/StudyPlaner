@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../utils/uni_selector_data.dart';
+import '../utils/z_score_calculator.dart';
+import '../widgets/al_profile_editor_modal.dart';
 import '../widgets/glass_card.dart';
 
 class UniSelectorScreen extends StatefulWidget {
@@ -203,12 +205,27 @@ class _UniSelectorScreenState extends State<UniSelectorScreen> {
     final userZ = double.tryParse(_zCtrl.text.trim()) ?? app.uniZScore;
     final hasValidZ = !userZ.isNaN && userZ >= -3.0 && userZ <= 4.0;
 
+    final registeredStreamRaw =
+        app.userProfile['stream']?.toString().trim() ?? '';
+    final resolvedAL = resolveALStream(
+      registeredStreamRaw.isNotEmpty ? registeredStreamRaw : app.uniStreamId,
+    );
+    final lockedStreamId = uniStreams.any((s) => s.id == resolvedAL.id)
+        ? resolvedAL.id
+        : (app.uniStreamId.isNotEmpty ? app.uniStreamId : uniStreams.first.id);
+    final lockedStreamOption = uniStreams.firstWhere(
+      (s) => s.id == lockedStreamId,
+      orElse: () => uniStreams.first,
+    );
+
     final streamPrograms = _viewFilter == 'saved'
         ? uniDegreePrograms
-            .where((p) => app.savedDegreeIds.contains(p.id))
+            .where((p) =>
+                p.streamId == lockedStreamId &&
+                app.savedDegreeIds.contains(p.id))
             .toList()
         : uniDegreePrograms
-            .where((p) => p.streamId == app.uniStreamId)
+            .where((p) => p.streamId == lockedStreamId)
             .toList();
 
     final search = _searchCtrl.text.trim().toLowerCase();
@@ -223,7 +240,7 @@ class _UniSelectorScreenState extends State<UniSelectorScreen> {
           }).toList();
 
     final eligibleCountInStream = uniDegreePrograms
-        .where((p) => p.streamId == app.uniStreamId)
+        .where((p) => p.streamId == lockedStreamId)
         .where((p) => hasValidZ && userZ >= p.cutoffForDistrict(district))
         .length;
 
@@ -242,7 +259,10 @@ class _UniSelectorScreenState extends State<UniSelectorScreen> {
       return cutB.compareTo(cutA);
     });
 
-    final savedCount = app.savedDegreeIds.length;
+    final savedCount = uniDegreePrograms
+        .where((p) =>
+            p.streamId == lockedStreamId && app.savedDegreeIds.contains(p.id))
+        .length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -327,50 +347,69 @@ class _UniSelectorScreenState extends State<UniSelectorScreen> {
               ),
               const SizedBox(height: 14),
 
-              // A/L Stream selector
-              Text(
-                'A/L STREAM',
-                style: TextStyle(
-                  color: colors.textMuted,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.8,
-                ),
-              ),
-              const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: uniStreams.map((st) {
-                    final active = st.id == app.uniStreamId;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: InkWell(
-                        onTap: () =>
-                            app.updateUniSelectorFilters(streamId: st.id),
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 13, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: active ? colors.blue : colors.bgInput,
-                            borderRadius: BorderRadius.circular(AppRadius.pill),
-                            border: Border.all(
-                                color: active ? colors.blue : colors.border),
-                          ),
-                          child: Text(
-                            st.label,
-                            style: TextStyle(
-                              color:
-                                  active ? Colors.white : colors.textSecondary,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
+              // Registered A/L Stream (Locked to Profile)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'YOUR REGISTERED A/L STREAM',
+                    style: TextStyle(
+                      color: colors.textMuted,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  InkWell(
+                    onTap: () => ALProfileEditorModal.show(context),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      child: Text(
+                        'Edit Stream in Profile',
+                        style: TextStyle(
+                          color: colors.blue,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                    );
-                  }).toList(),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: colors.blueBg,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(color: colors.blueBorder),
+                ),
+                child: Row(
+                  children: [
+                    Icon(MdiIcons.schoolOutline, size: 16, color: colors.blue),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        lockedStreamOption.label,
+                        style: TextStyle(
+                          color: colors.blueLight,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${uniDegreePrograms.where((p) => p.streamId == lockedStreamId).length} courses',
+                      style: TextStyle(
+                        color: colors.blue,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 14),

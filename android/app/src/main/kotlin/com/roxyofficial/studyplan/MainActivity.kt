@@ -13,6 +13,7 @@ class MainActivity : FlutterActivity() {
         private const val WIDGET_CHANNEL = "com.roxyofficial.studyplan/widgets"
         private const val POMODORO_CHANNEL = "com.roxyofficial.studyplan/pomodoro"
         private const val TASK_REMINDER_CHANNEL = "com.roxyofficial.studyplan/task_reminders"
+        private const val AUTH_CHANNEL = "com.roxyofficial.studyplan/auth"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -217,6 +218,57 @@ class MainActivity : FlutterActivity() {
                             result.success(true)
                         } catch (_: Throwable) {
                             result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AUTH_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getGoogleServerClientId" -> {
+                        try {
+                            var clientId: String? = null
+                            val resId = resources.getIdentifier(
+                                "default_web_client_id",
+                                "string",
+                                packageName
+                            )
+                            if (resId != 0) {
+                                val raw = getString(resId).trim()
+                                if (raw.isNotEmpty()) {
+                                    clientId = raw
+                                }
+                            }
+                            if (clientId.isNullOrEmpty()) {
+                                try {
+                                    assets.open("google-services.json").bufferedReader().use { reader ->
+                                        val root = org.json.JSONObject(reader.readText())
+                                        val clients = root.optJSONArray("client")
+                                        if (clients != null) {
+                                            outer@ for (i in 0 until clients.length()) {
+                                                val c = clients.optJSONObject(i) ?: continue
+                                                val oauth = c.optJSONArray("oauth_client") ?: continue
+                                                for (j in 0 until oauth.length()) {
+                                                    val o = oauth.optJSONObject(j) ?: continue
+                                                    if (o.optInt("client_type", 0) == 3) {
+                                                        val cid = o.optString("client_id", "").trim()
+                                                        if (cid.isNotEmpty()) {
+                                                            clientId = cid
+                                                            break@outer
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } catch (_: Throwable) {
+                                }
+                            }
+                            result.success(clientId)
+                        } catch (_: Throwable) {
+                            result.success(null)
                         }
                     }
                     else -> result.notImplemented()

@@ -6,12 +6,25 @@ import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../screens/tutorial_video_screen.dart';
 import '../screens/widget_settings_screen.dart';
+import 'al_profile_editor_modal.dart';
 import 'app_update_modal.dart';
 import 'profile_modals.dart';
 import 'reviews_modal.dart';
 
-class AppDrawer extends StatelessWidget {
+class AppDrawer extends StatefulWidget {
   const AppDrawer({super.key});
+
+  @override
+  State<AppDrawer> createState() => _AppDrawerState();
+}
+
+class _AppDrawerState extends State<AppDrawer> {
+  final Map<String, bool> _expanded = {
+    'account': true,
+    'academic': true,
+    'app': true,
+    'support': false,
+  };
 
   void _handleLogout(BuildContext context, AppProvider app) {
     Navigator.of(context).pop();
@@ -23,6 +36,63 @@ class AppDrawer extends StatelessWidget {
         confirmText: 'Log Out',
         danger: true,
         onConfirm: app.logout,
+      ),
+    );
+  }
+
+  Widget _buildSectionGroup({
+    required String id,
+    required String title,
+    required IconData icon,
+    required AppColors colors,
+    required List<Widget> children,
+  }) {
+    final open = _expanded[id] ?? true;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: colors.bgInput.withOpacity(0.45),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: colors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded[id] = !open),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(icon, size: 13, color: colors.blue),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        color: colors.textMuted,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.7,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+                    size: 14,
+                    color: colors.textMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (open)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+              child: Column(children: children),
+            ),
+        ],
       ),
     );
   }
@@ -92,7 +162,7 @@ class AppDrawer extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              'v2.2.5',
+                              'v2.2.6',
                               style: TextStyle(
                                 color: colors.textMuted,
                                 fontSize: 11,
@@ -158,142 +228,190 @@ class AppDrawer extends StatelessWidget {
               ),
             ),
 
-            // MENU ITEMS
+            // CATEGORIZED COMPACT MENU SECTIONS
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+                padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
                 children: [
-                  _DrawerToggleItem(
-                    icon: showInLeaderboard
-                        ? LucideIcons.eye
-                        : LucideIcons.eyeOff,
-                    title: 'Show Leaderboard',
-                    subtitle: showInLeaderboard ? 'Visible to others' : 'Hidden',
-                    enabled: showInLeaderboard,
+                  _buildSectionGroup(
+                    id: 'account',
+                    title: 'ACCOUNT & PROFILE',
+                    icon: LucideIcons.userCheck,
                     colors: colors,
-                    onTap: app.toggleLeaderboardVisibility,
+                    children: [
+                      _DrawerNavItem(
+                        icon: LucideIcons.user,
+                        title: 'Profile & Settings',
+                        subtitle: 'Account info, stats & export',
+                        active: app.showProfile,
+                        colors: colors,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          app.setShowProfile(true);
+                        },
+                      ),
+                      _DrawerNavItem(
+                        icon: MdiIcons.accountEditOutline,
+                        title: 'Edit A/L Details',
+                        subtitle: 'Stream, subjects, district & photo',
+                        colors: colors,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          ALProfileEditorModal.show(context);
+                        },
+                      ),
+                      _DrawerToggleItem(
+                        icon: showInLeaderboard
+                            ? LucideIcons.eye
+                            : LucideIcons.eyeOff,
+                        title: 'Show Leaderboard',
+                        subtitle:
+                            showInLeaderboard ? 'Visible to others' : 'Hidden',
+                        enabled: showInLeaderboard,
+                        colors: colors,
+                        onTap: app.toggleLeaderboardVisibility,
+                      ),
+                    ],
                   ),
-
-                  _DrawerToggleItem(
-                    icon: app.dailyMotivationEnabled
-                        ? MdiIcons.bellRingOutline
-                        : MdiIcons.bellOffOutline,
-                    title: 'Daily Motivation',
-                    subtitle: app.dailyMotivationEnabled
-                        ? '8:00 AM & 6:00 PM boost'
-                        : 'Reminders muted',
-                    enabled: app.dailyMotivationEnabled,
-                    colors: colors,
-                    onTap: app.toggleDailyMotivation,
-                  ),
-
-                  _DrawerToggleItem(
-                    icon: app.notificationSoundEnabled
-                        ? LucideIcons.volume2
-                        : LucideIcons.volumeX,
-                    title: 'Notification Sound',
-                    subtitle: app.notificationSoundEnabled
-                        ? 'Alert tones enabled'
-                        : 'Silent alerts',
-                    enabled: app.notificationSoundEnabled,
-                    colors: colors,
-                    onTap: app.toggleNotificationSound,
-                  ),
-
-                  _DrawerNavItem(
-                    icon: LucideIcons.clipboardList,
-                    title: 'Daily Summary',
-                    subtitle: "Today's study overview",
-                    colors: colors,
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      DailySummaryModal.show(context);
-                    },
-                  ),
-
-                  _DrawerNavItem(
+                  _buildSectionGroup(
+                    id: 'academic',
+                    title: 'ACADEMIC TOOLS',
                     icon: LucideIcons.graduationCap,
-                    title: 'UniSelector',
-                    subtitle: 'A/L degree & Z-Score finder',
-                    active: !app.showProfile && app.activeTab == 'uniselector',
                     colors: colors,
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      app.setShowProfile(false);
-                      app.setActiveTab('uniselector');
-                    },
+                    children: [
+                      _DrawerNavItem(
+                        icon: LucideIcons.graduationCap,
+                        title: 'UniSelector',
+                        subtitle: 'Degrees filtered by your stream',
+                        active:
+                            !app.showProfile && app.activeTab == 'uniselector',
+                        colors: colors,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          app.setShowProfile(false);
+                          app.setActiveTab('uniselector');
+                        },
+                      ),
+                      _DrawerNavItem(
+                        icon: LucideIcons.clipboardList,
+                        title: 'Daily Summary',
+                        subtitle: "Today's study overview",
+                        colors: colors,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          DailySummaryModal.show(context);
+                        },
+                      ),
+                      _DrawerNavItem(
+                        icon: LucideIcons.layoutGrid,
+                        title: 'Widget Settings',
+                        subtitle: 'Exam date & widget style',
+                        colors: colors,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          WidgetSettingsScreen.open(context);
+                        },
+                      ),
+                    ],
                   ),
-
-                  _DrawerNavItem(
-                    icon: LucideIcons.layoutGrid,
-                    title: 'Widget Settings',
-                    subtitle: 'Exam date & widget style',
+                  _buildSectionGroup(
+                    id: 'app',
+                    title: 'APP & SYNC',
+                    icon: LucideIcons.sliders,
                     colors: colors,
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      WidgetSettingsScreen.open(context);
-                    },
+                    children: [
+                      _DrawerToggleItem(
+                        icon: app.dailyMotivationEnabled
+                            ? MdiIcons.bellRingOutline
+                            : MdiIcons.bellOffOutline,
+                        title: 'Daily Motivation',
+                        subtitle: app.dailyMotivationEnabled
+                            ? '8:00 AM & 6:00 PM boost'
+                            : 'Reminders muted',
+                        enabled: app.dailyMotivationEnabled,
+                        colors: colors,
+                        onTap: app.toggleDailyMotivation,
+                      ),
+                      _DrawerToggleItem(
+                        icon: app.notificationSoundEnabled
+                            ? LucideIcons.volume2
+                            : LucideIcons.volumeX,
+                        title: 'Notification Sound',
+                        subtitle: app.notificationSoundEnabled
+                            ? 'Alert tones enabled'
+                            : 'Silent alerts',
+                        enabled: app.notificationSoundEnabled,
+                        colors: colors,
+                        onTap: app.toggleNotificationSound,
+                      ),
+                      _DrawerNavItem(
+                        icon: LucideIcons.bellRing,
+                        title: 'Test Notification',
+                        subtitle: 'Verify heads-up alert & sound',
+                        colors: colors,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          app.sendTestReminderNotification();
+                        },
+                      ),
+                    ],
                   ),
-
-                  _DrawerNavItem(
-                    icon: LucideIcons.playCircle,
-                    title: 'How It Works',
-                    subtitle: 'Watch the app walkthrough',
+                  _buildSectionGroup(
+                    id: 'support',
+                    title: 'SUPPORT & INFO',
+                    icon: LucideIcons.info,
                     colors: colors,
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      TutorialVideoScreen.open(context);
-                    },
-                  ),
-
-                  _DrawerNavItem(
-                    icon: MdiIcons.starOutline,
-                    title: 'Reviews',
-                    subtitle: 'Rate & send feedback',
-                    colors: colors,
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      ReviewsModal.show(context);
-                    },
-                  ),
-                  _DrawerNavItem(
-                    icon: LucideIcons.bellRing,
-                    title: 'Test Notification',
-                    subtitle: 'Verify sound & alerts',
-                    colors: colors,
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      app.sendTestReminderNotification();
-                    },
-                  ),
-                  _DrawerNavItem(
-                    icon: LucideIcons.downloadCloud,
-                    title: 'Check for Updates',
-                    subtitle: app.checkingForUpdates
-                        ? 'Checking latest release...'
-                        : (app.updateInfo != null
-                            ? 'v${app.updateInfo!.latestVersion} available'
-                            : 'Installed: v${app.installedAppVersion}'),
-                    colors: colors,
-                    onTap: () async {
-                      final rootContext = Navigator.of(context).context;
-                      Navigator.of(context).pop();
-                      app.showToast('Checking for updates...', type: 'info');
-                      final latest = await app.checkForUpdatesManually();
-                      if (!rootContext.mounted) return;
-                      if (latest != null) {
-                        await AppUpdateModal.show(
-                          rootContext,
-                          info: latest,
-                          installedVersion: app.installedAppVersion,
-                        );
-                      } else {
-                        app.showToast(
-                          'You are on the latest version (v${app.installedAppVersion}).',
-                          type: 'success',
-                        );
-                      }
-                    },
+                    children: [
+                      _DrawerNavItem(
+                        icon: LucideIcons.playCircle,
+                        title: 'How It Works',
+                        subtitle: 'Watch the app walkthrough',
+                        colors: colors,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          TutorialVideoScreen.open(context);
+                        },
+                      ),
+                      _DrawerNavItem(
+                        icon: MdiIcons.starOutline,
+                        title: 'Reviews',
+                        subtitle: 'Rate & send feedback',
+                        colors: colors,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          ReviewsModal.show(context);
+                        },
+                      ),
+                      _DrawerNavItem(
+                        icon: LucideIcons.downloadCloud,
+                        title: 'Check for Updates',
+                        subtitle: app.checkingForUpdates
+                            ? 'Checking latest release...'
+                            : (app.updateInfo != null
+                                ? 'v${app.updateInfo!.latestVersion} available'
+                                : 'Installed: v${app.installedAppVersion}'),
+                        colors: colors,
+                        onTap: () async {
+                          final rootContext = Navigator.of(context).context;
+                          Navigator.of(context).pop();
+                          app.showToast('Checking for updates...', type: 'info');
+                          final latest = await app.checkForUpdatesManually();
+                          if (!rootContext.mounted) return;
+                          if (latest != null) {
+                            await AppUpdateModal.show(
+                              rootContext,
+                              info: latest,
+                              installedVersion: app.installedAppVersion,
+                            );
+                          } else {
+                            app.showToast(
+                              'You are on the latest version (v${app.installedAppVersion}).',
+                              type: 'success',
+                            );
+                          }
+                        },
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -364,24 +482,24 @@ class _DrawerToggleItem extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.md),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        margin: const EdgeInsets.only(bottom: 6),
         decoration: BoxDecoration(
-          color: colors.bgInput,
+          color: colors.bgCard,
           borderRadius: BorderRadius.circular(AppRadius.md),
           border: Border.all(color: colors.border),
         ),
         child: Row(
           children: [
             Container(
-              width: 34,
-              height: 34,
+              width: 30,
+              height: 30,
               decoration: BoxDecoration(
                 color: colors.blueBg,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(9),
               ),
               alignment: Alignment.center,
-              child: Icon(icon, size: 16, color: colors.blue),
+              child: Icon(icon, size: 15, color: colors.blue),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -456,14 +574,14 @@ class _DrawerNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 6),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppRadius.md),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: active ? colors.blueBg : colors.bgInput,
+            color: active ? colors.blueBg : colors.bgCard,
             borderRadius: BorderRadius.circular(AppRadius.md),
             border: Border.all(
               color: active ? colors.blueBorder : colors.border,
@@ -472,16 +590,16 @@ class _DrawerNavItem extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                width: 34,
-                height: 34,
+                width: 30,
+                height: 30,
                 decoration: BoxDecoration(
                   color: active ? colors.blue : colors.blueBg,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(9),
                 ),
                 alignment: Alignment.center,
                 child: Icon(
                   icon,
-                  size: 16,
+                  size: 15,
                   color: active ? Colors.white : colors.blue,
                 ),
               ),

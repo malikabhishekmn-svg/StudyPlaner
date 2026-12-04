@@ -169,7 +169,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool notificationSoundEnabled = true;
   String notificationTone = 'notify.wav';
   String themeMode = 'dark';
-  String installedAppVersion = '2.2.5';
+  String installedAppVersion = '2.2.6';
   bool checkingForUpdates = false;
 
   String focusMode = 'focus';
@@ -189,6 +189,8 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   final ValueNotifier<int> focusSecondsNotifier = ValueNotifier<int>(25 * 60);
   static const MethodChannel _pomodoroChannel =
       MethodChannel('com.roxyofficial.studyplan/pomodoro');
+  static const MethodChannel _authChannel =
+      MethodChannel('com.roxyofficial.studyplan/auth');
 
   Map<String, dynamic>? cachedUserReview;
   ReviewsSummary cachedCommunityReviews = const ReviewsSummary(
@@ -1718,66 +1720,118 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     return '';
   }
 
+  Future<String?> _resolveGoogleServerClientId() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    try {
+      final id = await _authChannel.invokeMethod<String>('getGoogleServerClientId');
+      if (id != null && id.trim().isNotEmpty) return id.trim();
+    } catch (_) {}
+    return null;
+  }
+
+  String _friendlyGoogleAuthError(Object err) {
+    if (err is FirebaseAuthException) {
+      return err.message ?? 'Google authentication failed (${err.code}).';
+    }
+    final raw = err.toString();
+    final lower = raw.toLowerCase();
+    if (lower.contains('apiexception: 10') ||
+        lower.contains('sign_in_failed') ||
+        lower.contains('developer_error')) {
+      return 'Google Sign-In is not configured for this build yet (SHA-1 / Web Client ID mismatch). Please sign in with Email & Password or use an official release.';
+    }
+    if (lower.contains('apiexception: 7') || lower.contains('network_error')) {
+      return 'Network error while connecting to Google. Please check your internet connection.';
+    }
+    if (lower.contains('play services') ||
+        lower.contains('service_missing') ||
+        lower.contains('service_version_update_required')) {
+      return 'Google Play Services is unavailable or needs updating on this device.';
+    }
+    if (lower.contains('12500') || lower.contains('sign_in_required')) {
+      return 'Could not complete Google Sign-In. Please check your Google account on this device and try again.';
+    }
+    if (err is PlatformException) {
+      return err.message?.trim().isNotEmpty == true
+          ? err.message!.trim()
+          : 'Google Sign-In could not be completed. Please try again.';
+    }
+    return 'Google Sign-In failed. Please try again or use Email & Password.';
+  }
+
   Future<User?> signInWithGoogle() async {
-    final googleSignIn = GoogleSignIn(scopes: const ['email', 'profile']);
-    final googleUser = await googleSignIn.signIn();
-    if (googleUser == null) {
-      return null;
-    }
-    final googleAuth = await googleUser.authentication;
-    final credential = GoogleAuthProvider.credential(
-      accessToken: googleAuth.accessToken,
-      idToken: googleAuth.idToken,
-    );
-    final uc = await _auth.signInWithCredential(credential);
-    final signedUser = uc.user;
-    if (signedUser != null) {
-      final uid = signedUser.uid;
-      final nowIso = DateTime.now().toUtc().toIso8601String();
-      final userRef = _db.collection('users').doc(uid);
-      final userSnap = await userRef.get();
-      if (!userSnap.exists || userSnap.data() == null) {
-        final baseName = (signedUser.displayName ?? googleUser.displayName ?? 'Student').trim();
-        final firstPart =
-            baseName.split(' ').first.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
-        final prefix = firstPart.isNotEmpty ? firstPart : 'Student';
-        final autoNickname = '$prefix${math.Random().nextInt(1000)}';
-        final photoUrl = (signedUser.photoURL ?? googleUser.photoUrl ?? '').trim();
-        await userRef.set(
-          {
-            'avatar': photoUrl.isNotEmpty ? photoUrl : defaultAvatar,
-            'avatarType': photoUrl.isNotEmpty ? 'photo' : 'icon',
-            'nickname': autoNickname,
-            'displayName': baseName.isNotEmpty ? baseName : autoNickname,
-            'email': signedUser.email ?? googleUser.email,
-            'showInLeaderboard': false,
-            'emailVerified': true,
-            'authProvider': 'google',
-            'createdAt': nowIso,
-          },
-          SetOptions(merge: true),
-        );
+    try {
+      final serverClientId = await _resolveGoogleServerClientId();
+      final googleSignIn = GoogleSignIn(
+        scopes: const ['email', 'profile'],
+        serverClientId: serverClientId,
+      );
+      final googleUser = await googleSignIn.signIn();
+      if (googleUser == null) {
+        return null;
       }
-      final statsRef = _db.collection('userStats').doc(uid);
-      final statsSnap = await statsRef.get();
-      if (!statsSnap.exists) {
-        await statsRef.set(
-          {
-            'totalPoints': 0,
-            'completedTasks': 0,
-            'currentStreak': 0,
-            'bestStreak': 0,
-            'lastCompletedDate': null,
-            'unlockedAchievements': <String>[],
-            'createdAt': nowIso,
-          },
-          SetOptions(merge: true),
-        );
+      final googleAuth = await googleUser.authentication;
+      final credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+      final uc = await _auth.signInWithCredential(credential);
+      final signedUser = uc.user;
+      if (signedUser != null) {
+        final uid = signedUser.uid;
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        final userRef = _db.collection('users').doc(uid);
+        final userSnap = await userRef.get();
+        if (!userSnap.exists || userSnap.data() == null) {
+          final baseName =
+              (signedUser.displayName ?? googleUser.displayName ?? 'Student').trim();
+          final firstPart =
+              baseName.split(' ').first.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+          final prefix = firstPart.isNotEmpty ? firstPart : 'Student';
+          final autoNickname = '$prefix${math.Random().nextInt(1000)}';
+          final photoUrl = (signedUser.photoURL ?? googleUser.photoUrl ?? '').trim();
+          await userRef.set(
+            {
+              'avatar': photoUrl.isNotEmpty ? photoUrl : defaultAvatar,
+              'avatarType': photoUrl.isNotEmpty ? 'photo' : 'icon',
+              'nickname': autoNickname,
+              'displayName': baseName.isNotEmpty ? baseName : autoNickname,
+              'email': signedUser.email ?? googleUser.email,
+              'showInLeaderboard': false,
+              'emailVerified': true,
+              'authProvider': 'google',
+              'createdAt': nowIso,
+            },
+            SetOptions(merge: true),
+          );
+        }
+        final statsRef = _db.collection('userStats').doc(uid);
+        final statsSnap = await statsRef.get();
+        if (!statsSnap.exists) {
+          await statsRef.set(
+            {
+              'totalPoints': 0,
+              'completedTasks': 0,
+              'currentStreak': 0,
+              'bestStreak': 0,
+              'lastCompletedDate': null,
+              'unlockedAchievements': <String>[],
+              'createdAt': nowIso,
+            },
+            SetOptions(merge: true),
+          );
+        }
+        await loadUserProfile(uid);
       }
-      await loadUserProfile(uid);
+      showToast('Signed in with Google!', type: 'success');
+      return signedUser;
+    } catch (err) {
+      final lower = err.toString().toLowerCase();
+      if (lower.contains('12501') || lower.contains('sign_in_canceled')) {
+        return null;
+      }
+      throw Exception(_friendlyGoogleAuthError(err));
     }
-    showToast('Signed in with Google!', type: 'success');
-    return signedUser;
   }
 
   Future<User?> signup(
@@ -3610,7 +3664,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.2.5',
+      'appVersion': '2.2.6',
       'updatedAt': nowIso,
     };
 

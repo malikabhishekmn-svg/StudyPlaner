@@ -1,5 +1,6 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:provider/provider.dart';
@@ -455,8 +456,30 @@ class _MainShellState extends State<_MainShell> {
 
     final showFab = !app.showProfile && app.activeTab == 'dashboard';
 
-    return Stack(
-      children: [
+    return PopScope(
+      canPop: false,
+      onPopInvoked: (didPop) {
+        if (didPop) return;
+        if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+          Navigator.of(context).pop();
+          return;
+        }
+        if (app.confirmState != null) {
+          app.closeConfirm();
+          return;
+        }
+        if (app.showProfile) {
+          app.setShowProfile(false);
+          return;
+        }
+        if (app.activeTab != 'dashboard') {
+          _switchToTab(app, 'dashboard');
+          return;
+        }
+        SystemNavigator.pop();
+      },
+      child: Stack(
+        children: [
         Scaffold(
           key: _scaffoldKey,
       backgroundColor: colors.bg,
@@ -888,6 +911,7 @@ class _MainShellState extends State<_MainShell> {
             ],
           ),
       ],
+      ),
     );
   }
 }

@@ -137,7 +137,11 @@ class _AuthScreenState extends State<AuthScreen> {
     } on FirebaseAuthException catch (err) {
       if (mounted) setState(() => _authError = err.message ?? err.code);
     } catch (err) {
-      if (mounted) setState(() => _authError = err.toString());
+      if (mounted) {
+        setState(
+          () => _authError = err.toString().replaceFirst('Exception: ', '').trim(),
+        );
+      }
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -999,7 +1003,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'v2.2.5',
+                              'v2.2.6',
                               style: TextStyle(
                                 color: colors.textPrimary,
                                 fontSize: 16,

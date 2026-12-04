@@ -219,26 +219,39 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
+                      Stack(
+                        clipBehavior: Clip.none,
                         children: [
                           AvatarView(
                             avatar: u.avatar,
                             avatarType: u.avatarType,
                             size: 42,
                           ),
-                          if (findAchievementById(u.latestBadgeId) != null) ...[
-                            const SizedBox(height: 4),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 88),
-                              child: LatestBadgePill(
-                                achievement:
-                                    findAchievementById(u.latestBadgeId)!,
-                                colors: colors,
-                                compact: true,
+                          if (findAchievementById(u.latestBadgeId) != null)
+                            Positioned(
+                              right: -3,
+                              bottom: -3,
+                              child: Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: colors.bgCard,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: colors.borderActive,
+                                    width: 1,
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                child: GraphicalBadgeEmblem(
+                                  achievement:
+                                      findAchievementById(u.latestBadgeId)!,
+                                  unlocked: true,
+                                  size: 16,
+                                  showRibbons: false,
+                                ),
                               ),
                             ),
-                          ],
                         ],
                       ),
                       const SizedBox(width: 12),
@@ -248,7 +261,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                           children: [
                             Row(
                               children: [
-                                Flexible(
+                                Expanded(
                                   child: Text(
                                     u.nickname,
                                     maxLines: 1,
@@ -275,31 +288,44 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                                 ],
                               ],
                             ),
-                            const SizedBox(height: 3),
-                            Row(
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 2,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Icon(MdiIcons.checkCircleOutline,
-                                    size: 12, color: colors.green),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${u.completedTasks} tasks',
-                                  style: TextStyle(
-                                      color: colors.textMuted, fontSize: 12),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(MdiIcons.checkCircleOutline,
+                                        size: 12, color: colors.green),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '${u.completedTasks} tasks',
+                                      style: TextStyle(
+                                          color: colors.textMuted, fontSize: 12),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                Icon(MdiIcons.fire,
-                                    size: 12, color: colors.orange),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${u.bestStreak} streak',
-                                  style: TextStyle(
-                                      color: colors.textMuted, fontSize: 12),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(MdiIcons.fire,
+                                        size: 12, color: colors.orange),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '${u.bestStreak} streak',
+                                      style: TextStyle(
+                                          color: colors.textMuted, fontSize: 12),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
                           ],
                         ),
                       ),
+                      const SizedBox(width: 12),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [

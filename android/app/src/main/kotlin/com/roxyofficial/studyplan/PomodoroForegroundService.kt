@@ -217,7 +217,7 @@ class PomodoroForegroundService : Service() {
         }
 
         return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_notify)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setOngoing(true)

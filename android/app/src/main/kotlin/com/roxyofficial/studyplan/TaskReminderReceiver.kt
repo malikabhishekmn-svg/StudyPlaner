@@ -149,7 +149,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
             val contentPi = PendingIntent.getActivity(context, notifId, openIntent, piFlags)
 
             val builder = NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle("Study Reminder: $title")
                 .setContentText(bodyText)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
