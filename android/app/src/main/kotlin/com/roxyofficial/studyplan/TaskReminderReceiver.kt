@@ -16,9 +16,9 @@ import androidx.core.app.NotificationCompat
 class TaskReminderReceiver : BroadcastReceiver() {
 
     companion object {
-        private const val CHANNEL_DEFAULT = "studyplan_heads_up_alerts_v2"
+        private const val CHANNEL_DEFAULT = "studyplan_alerts_headsup_v2"
         private const val CHANNEL_DEFAULT_NAME = "Study Task Reminders"
-        private const val CHANNEL_SILENT = "studyplan_heads_up_alerts_v2_silent"
+        private const val CHANNEL_SILENT = "studyplan_alerts_headsup_v2_silent"
         private const val CHANNEL_SILENT_NAME = "Study Reminders (Silent)"
     }
 
@@ -111,6 +111,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                         vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
                         enableLights(true)
                         lightColor = NotificationUiHelper.ACCENT_COLOR
+                        setShowBadge(true)
                         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     }
                     nm.createNotificationChannel(ch)
@@ -125,6 +126,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                         vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
                         enableLights(true)
                         lightColor = NotificationUiHelper.ACCENT_COLOR
+                        setShowBadge(true)
                         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     }
                     nm.createNotificationChannel(ch)

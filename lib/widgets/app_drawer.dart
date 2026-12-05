@@ -162,7 +162,7 @@ class _AppDrawerState extends State<AppDrawer> {
                               ),
                             ),
                             Text(
-                              'v2.2.7',
+                              'v2.2.8',
                               style: TextStyle(
                                 color: colors.textMuted,
                                 fontSize: 11,
@@ -240,24 +240,24 @@ class _AppDrawerState extends State<AppDrawer> {
                     colors: colors,
                     children: [
                       _DrawerNavItem(
+                        icon: MdiIcons.accountEditOutline,
+                        title: 'Edit Profile & A/L Details',
+                        subtitle: 'Avatar, bio, stream, subjects & exam',
+                        colors: colors,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          ALProfileEditorModal.show(context);
+                        },
+                      ),
+                      _DrawerNavItem(
                         icon: LucideIcons.user,
-                        title: 'Profile & Settings',
-                        subtitle: 'Account info, stats & export',
+                        title: 'Profile & Menu',
+                        subtitle: 'Points, stats, settings & about',
                         active: app.showProfile,
                         colors: colors,
                         onTap: () {
                           Navigator.of(context).pop();
                           app.setShowProfile(true);
-                        },
-                      ),
-                      _DrawerNavItem(
-                        icon: MdiIcons.accountEditOutline,
-                        title: 'Edit A/L Details',
-                        subtitle: 'Stream, subjects, district & photo',
-                        colors: colors,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          ALProfileEditorModal.show(context);
                         },
                       ),
                       _DrawerToggleItem(

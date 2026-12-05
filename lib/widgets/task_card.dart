@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:provider/provider.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
@@ -27,16 +26,21 @@ class TaskCard extends StatelessWidget {
   Widget _buildTitle(AppColors colors, bool isCompleted) {
     final title = task['title']?.toString() ?? '';
     final baseStyle = TextStyle(
-      color: colors.textPrimary.withOpacity(isCompleted ? 0.6 : 1.0),
+      color: colors.textPrimary.withOpacity(isCompleted ? 0.58 : 1.0),
       fontSize: 15,
-      fontWeight: FontWeight.w600,
-      height: 1.4,
+      fontWeight: FontWeight.w700,
+      height: 1.32,
       decoration: isCompleted ? TextDecoration.lineThrough : TextDecoration.none,
     );
 
     final q = search.trim();
     if (q.isEmpty) {
-      return Text(title, style: baseStyle);
+      return Text(
+        title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: baseStyle,
+      );
     }
 
     final lowerTitle = title.toLowerCase();
@@ -67,22 +71,28 @@ class TaskCard extends StatelessWidget {
       start = idx + q.length;
     }
 
-    return RichText(text: TextSpan(style: baseStyle, children: spans));
+    return RichText(
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      text: TextSpan(style: baseStyle, children: spans),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.watch<AppProvider>().colors;
     final isCompleted = task['completed'] == true;
+
+    final className = task['className']?.toString().trim() ?? '';
+    final deadline = task['deadline']?.toString().trim() ?? '';
     final info = getDeadlineInfo(
-      task['deadline']?.toString(),
+      deadline.isNotEmpty ? deadline : null,
       !task.containsKey('reminderAt') ? task['deadlineTime']?.toString() : null,
     );
-    final pts = calculatePoints(task['deadline']?.toString());
     final reminderDateObj = getTaskReminderDate(task);
-    final reminderLabel = task['reminderAt'] != null
-        ? formatReminderDisplay(task['reminderAt'])
-        : (reminderDateObj != null ? formatReminderDisplay(reminderDateObj) : '');
+    final reminderLabel = reminderDateObj != null
+        ? formatReminderDisplay(reminderDateObj)
+        : '';
 
     final priority = task['priority']?.toString();
     final priorityColor = priority == 'high'
@@ -94,40 +104,28 @@ class TaskCard extends StatelessWidget {
 
     final subtasks = (task['subtasks'] as List?) ?? [];
     final subtasksTotal = subtasks.length;
-    final subtasksDone = subtasks.where((s) => s is Map && s['done'] == true).length;
+    final subtasksDone =
+        subtasks.where((s) => s is Map && s['done'] == true).length;
     final allSubtasksDone = subtasksTotal > 0 && subtasksDone == subtasksTotal;
 
-    Color dlBg;
-    Color dlBorder;
-    Color dlText;
-    if (info.cls == 'overdue') {
-      dlBg = colors.redBg;
-      dlBorder = colors.redBorder;
-      dlText = colors.redSoft;
-    } else if (info.cls == 'today') {
-      dlBg = colors.orangeBg;
-      dlBorder = colors.orangeBorder;
-      dlText = colors.orange;
-    } else if (info.cls == 'soon') {
-      dlBg = colors.goldBg;
-      dlBorder = colors.goldBorder;
-      dlText = colors.goldLight;
-    } else {
-      dlBg = colors.blueBg;
-      dlBorder = colors.blueBorder;
-      dlText = colors.blueSoft;
+    // Single compact subtitle line: Subject + primary date/time
+    final subtitleParts = <String>[];
+    if (className.isNotEmpty) {
+      subtitleParts.add(className);
     }
-
-    final className = task['className']?.toString() ?? '';
-    final deadline = task['deadline']?.toString() ?? '';
-    final earnedPoints = (task['earnedPoints'] as num?)?.toInt() ?? 0;
-    final notes = task['notes']?.toString() ?? '';
-    final pendingSync = task['_pendingSync'] == true;
+    if (deadline.isNotEmpty) {
+      subtitleParts.add(info.label);
+    } else if (reminderLabel.isNotEmpty) {
+      subtitleParts.add(reminderLabel);
+    }
+    final subtitleText = subtitleParts.join(' • ');
+    final subtitleIsOverdue =
+        !isCompleted && deadline.isNotEmpty && info.cls == 'overdue';
 
     return Opacity(
-      opacity: isCompleted ? 0.72 : 1.0,
+      opacity: isCompleted ? 0.68 : 1.0,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 9),
+        margin: const EdgeInsets.only(bottom: 8),
         decoration: BoxDecoration(
           color: isCompleted ? colors.bgCardAlt : colors.bgCard,
           borderRadius: BorderRadius.circular(AppRadius.md),
@@ -149,202 +147,162 @@ class TaskCard extends StatelessWidget {
             children: [
               Container(width: 4, color: leftBarColor),
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 13),
-                  child: Row(
-                    children: [
-                      InkWell(
-                        onTap: onToggle,
-                        borderRadius: BorderRadius.circular(13),
-                        child: Container(
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: isCompleted ? colors.blue : Colors.transparent,
-                            border: Border.all(
-                              color: isCompleted ? colors.blue : colors.textDim,
-                              width: 2,
+                child: InkWell(
+                  onTap: onView,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 12,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        InkWell(
+                          onTap: onToggle,
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isCompleted
+                                  ? colors.blue
+                                  : Colors.transparent,
+                              border: Border.all(
+                                color: isCompleted
+                                    ? colors.blue
+                                    : colors.textDim,
+                                width: 2,
+                              ),
                             ),
+                            alignment: Alignment.center,
+                            child: isCompleted
+                                ? const Icon(
+                                    LucideIcons.check,
+                                    size: 13,
+                                    color: Colors.white,
+                                  )
+                                : null,
                           ),
-                          alignment: Alignment.center,
-                          child: isCompleted
-                              ? const Icon(LucideIcons.check, size: 13, color: Colors.white)
-                              : null,
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: InkWell(
-                          onTap: onView,
+                        const SizedBox(width: 12),
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               _buildTitle(colors, isCompleted),
-                              const SizedBox(height: 7),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: [
-                                  if (className.isNotEmpty)
-                                    _BadgePill(
-                                      bg: colors.purpleBg,
-                                      border: colors.purpleBorder,
-                                      icon: LucideIcons.graduationCap,
-                                      iconColor: colors.purpleSoft,
-                                      label: className,
-                                      textColor: colors.purpleSoft,
-                                    ),
-                                  if (!isCompleted && deadline.isNotEmpty)
-                                    _BadgePill(
-                                      bg: dlBg,
-                                      border: dlBorder,
-                                      icon: info.cls == 'overdue'
-                                          ? LucideIcons.alertTriangle
-                                          : LucideIcons.calendar,
-                                      iconColor: dlText,
-                                      label: info.label,
-                                      textColor: dlText,
-                                    ),
-                                  if (!isCompleted &&
-                                      task['reminderAt'] != null &&
-                                      reminderLabel.isNotEmpty)
-                                    _BadgePill(
-                                      bg: colors.blueBg,
-                                      border: colors.blueBorder,
-                                      icon: MdiIcons.bellRingOutline,
-                                      iconColor: colors.blueLight,
-                                      label: reminderLabel,
-                                      textColor: colors.blueSoft,
-                                    ),
-                                  if (isCompleted)
-                                    if (earnedPoints > 0)
-                                      _BadgePill(
-                                        bg: colors.greenBg,
-                                        border: colors.greenBorder,
-                                        icon: LucideIcons.check,
-                                        iconColor: colors.greenSoft,
-                                        label: '+$earnedPoints',
-                                        textColor: colors.greenSoft,
-                                      )
-                                    else
-                                      const SizedBox.shrink()
-                                  else
-                                    _BadgePill(
-                                      bg: colors.goldBg,
-                                      border: colors.goldBorder,
-                                      icon: MdiIcons.star,
-                                      iconColor: colors.gold,
-                                      label: '+${pts.points}',
-                                      textColor: colors.goldLight,
-                                    ),
-                                  if (subtasksTotal > 0)
-                                    _BadgePill(
-                                      bg: allSubtasksDone ? colors.greenBg : colors.blueBg,
-                                      border: allSubtasksDone ? colors.greenBorder : colors.blueBorder,
-                                      icon: LucideIcons.listChecks,
-                                      iconColor: allSubtasksDone ? colors.greenSoft : colors.blueSoft,
-                                      label: '$subtasksDone/$subtasksTotal',
-                                      textColor: allSubtasksDone ? colors.greenSoft : colors.blueSoft,
-                                    ),
-                                  if (notes.trim().isNotEmpty)
-                                    _BadgePill(
-                                      bg: colors.pinkBg,
-                                      border: colors.pinkBorder,
-                                      icon: LucideIcons.stickyNote,
-                                      iconColor: colors.pink,
-                                      label: 'Notes',
-                                      textColor: colors.pink,
-                                    ),
-                                  if (pendingSync)
-                                    _BadgePill(
-                                      bg: colors.goldBg,
-                                      border: colors.goldBorder,
-                                      icon: MdiIcons.cloudUploadOutline,
-                                      iconColor: colors.gold,
-                                      label: 'Pending Sync',
-                                      textColor: colors.goldLight,
-                                    ),
-                                ],
-                              ),
+                              if (subtitleText.isNotEmpty || subtasksTotal > 0) ...[
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
+                                    if (subtitleText.isNotEmpty)
+                                      Flexible(
+                                        child: Text(
+                                          subtitleText,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: subtitleIsOverdue
+                                                ? colors.redSoft
+                                                : colors.textMuted,
+                                            fontSize: 12,
+                                            fontWeight: subtitleIsOverdue
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    if (subtitleText.isNotEmpty &&
+                                        subtasksTotal > 0)
+                                      const SizedBox(width: 8),
+                                    if (subtasksTotal > 0)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: allSubtasksDone
+                                              ? colors.greenBg
+                                              : colors.blueBg,
+                                          borderRadius: BorderRadius.circular(
+                                            AppRadius.pill,
+                                          ),
+                                          border: Border.all(
+                                            color: allSubtasksDone
+                                                ? colors.greenBorder
+                                                : colors.blueBorder,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              LucideIcons.listChecks,
+                                              size: 10.5,
+                                              color: allSubtasksDone
+                                                  ? colors.greenSoft
+                                                  : colors.blueSoft,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              '$subtasksDone/$subtasksTotal',
+                                              style: TextStyle(
+                                                color: allSubtasksDone
+                                                    ? colors.greenSoft
+                                                    : colors.blueSoft,
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
                             ],
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          InkWell(
-                            onTap: onEdit,
-                            borderRadius: BorderRadius.circular(10),
-                            child: Padding(
-                              padding: const EdgeInsets.all(9),
-                              child: Icon(LucideIcons.pencil, size: 15, color: colors.textMuted),
+                        const SizedBox(width: 4),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              onTap: onEdit,
+                              borderRadius: BorderRadius.circular(10),
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Icon(
+                                  LucideIcons.pencil,
+                                  size: 15,
+                                  color: colors.textMuted,
+                                ),
+                              ),
                             ),
-                          ),
-                          InkWell(
-                            onTap: onDelete,
-                            borderRadius: BorderRadius.circular(10),
-                            child: Padding(
-                              padding: const EdgeInsets.all(9),
-                              child: Icon(LucideIcons.trash2, size: 15, color: colors.red),
+                            InkWell(
+                              onTap: onDelete,
+                              borderRadius: BorderRadius.circular(10),
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Icon(
+                                  LucideIcons.trash2,
+                                  size: 15,
+                                  color: colors.red,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _BadgePill extends StatelessWidget {
-  final Color bg;
-  final Color border;
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final Color textColor;
-
-  const _BadgePill({
-    required this.bg,
-    required this.border,
-    required this.icon,
-    required this.iconColor,
-    required this.label,
-    required this.textColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 8),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-        border: Border.all(color: border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 10, color: iconColor),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: textColor,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
       ),
     );
   }

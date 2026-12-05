@@ -382,7 +382,6 @@ class _FocusScreenState extends State<FocusScreen> {
 
     final cycleCount = app.todayFocusSessions % 4;
     final adjustStep = app.focusMode == 'short' ? 1 : 5;
-    final alert = app.focusCompletionAlert;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -439,102 +438,6 @@ class _FocusScreenState extends State<FocusScreen> {
             ],
           ),
         ),
-
-        if (alert != null) ...[
-          Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: colors.greenBg,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-              border: Border.all(color: colors.greenBorder),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(LucideIcons.bellRing,
-                        size: 18, color: colors.greenSoft),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        alert.title,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                    ),
-                    InkWell(
-                      onTap: app.dismissFocusCompletionAlert,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          LucideIcons.x,
-                          size: 16,
-                          color: colors.textMuted,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  alert.message,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    ElevatedButton.icon(
-                      onPressed: () {
-                        app.dismissFocusCompletionAlert();
-                        if (!app.focusRunning) {
-                          app.toggleFocusRunning();
-                        }
-                      },
-                      icon: const Icon(LucideIcons.play, size: 14),
-                      label: Text(
-                        'Start ${alert.nextModeLabel}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: colors.green,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    TextButton(
-                      onPressed: app.dismissFocusCompletionAlert,
-                      child: Text(
-                        'Dismiss',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: colors.textMuted,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
 
         // Preset Mode Segmented Bar
         Container(

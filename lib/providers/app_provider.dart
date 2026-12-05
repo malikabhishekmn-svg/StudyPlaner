@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -12,13 +11,12 @@ import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/game_config.dart';
 import '../constants/theme.dart';
 import '../services/app_update_service.dart';
 import '../services/notification_service.dart';
+import '../services/pdf_report_service.dart';
 import '../services/widget_service.dart';
 import '../utils/helpers.dart';
 import '../utils/study_tree.dart';
@@ -49,6 +47,8 @@ class StorageKeys {
   static const String pomodoroSession = 'studyPlannerPomodoroSession';
   static const String userReview = 'studyPlannerUserReview';
   static const String communityReviewsCache = 'studyPlannerCommunityReviewsCache';
+  static const String leaderboardCache = 'studyPlannerLeaderboardCache';
+  static const String taskSortOrder = 'task_sort_order';
 }
 
 class ToastMessage {
@@ -105,6 +105,28 @@ class LeaderboardRow {
     required this.bestStreak,
     this.latestBadgeId,
   });
+
+  Map<String, dynamic> toJson() => {
+        'uid': uid,
+        'nickname': nickname,
+        'avatar': avatar,
+        'avatarType': avatarType,
+        'points': points,
+        'completedTasks': completedTasks,
+        'bestStreak': bestStreak,
+        if (latestBadgeId != null) 'latestBadgeId': latestBadgeId,
+      };
+
+  factory LeaderboardRow.fromJson(Map<String, dynamic> map) => LeaderboardRow(
+        uid: map['uid']?.toString() ?? '',
+        nickname: map['nickname']?.toString() ?? 'Anonymous',
+        avatar: map['avatar']?.toString() ?? defaultAvatar,
+        avatarType: map['avatarType']?.toString() ?? 'auto',
+        points: (map['points'] as num?)?.toInt() ?? 0,
+        completedTasks: (map['completedTasks'] as num?)?.toInt() ?? 0,
+        bestStreak: (map['bestStreak'] as num?)?.toInt() ?? 0,
+        latestBadgeId: map['latestBadgeId']?.toString(),
+      );
 }
 
 class ReviewsSummary {
@@ -122,12 +144,22 @@ class ReviewsSummary {
 class FocusCompletionAlert {
   final String title;
   final String message;
+  final String completedMode;
+  final int completedMinutes;
+  final int todaySessions;
+  final String nextMode;
+  final int nextMinutes;
   final String nextModeLabel;
   final String? taskTitle;
 
   const FocusCompletionAlert({
     required this.title,
     required this.message,
+    this.completedMode = 'focus',
+    this.completedMinutes = 25,
+    this.todaySessions = 1,
+    this.nextMode = 'short',
+    this.nextMinutes = 5,
     required this.nextModeLabel,
     this.taskTitle,
   });
@@ -169,7 +201,8 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool notificationSoundEnabled = true;
   String notificationTone = 'notify.wav';
   String themeMode = 'dark';
-  String installedAppVersion = '2.2.7';
+  String taskSortOrder = 'deadline';
+  String installedAppVersion = '2.2.8';
   bool checkingForUpdates = false;
 
   String focusMode = 'focus';
@@ -226,6 +259,17 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   Timer? _toastTimer;
   final Set<String> _processingTasks = {};
+  final Map<String, Timer> _taskWriteDebounceTimers = {};
+  final Map<String, Map<String, dynamic>> _pendingDebouncedTaskPatches = {};
+  final Map<String, String> _lastSyncedTaskPayloadHashes = {};
+  int archivedCompletedCount = 0;
+  Map<String, int> archivedCompletedBySubject = {};
+  int totalFocusMinutesAccumulated = 0;
+  List<LeaderboardRow> cachedLeaderboardRows = const [];
+  DateTime? _leaderboardLastFetchedAt;
+  static const Duration kLeaderboardCooldown = Duration(minutes: 5);
+  bool _pruningExpiredTasks = false;
+  bool _isDisposed = false;
   bool _isDeletingAccount = false;
   bool _syncing = false;
   bool _newsInitialized = false;
@@ -288,6 +332,48 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool get isProfileIncomplete => missingProfileFields.isNotEmpty;
+
+  bool get shouldRefreshLeaderboard =>
+      _leaderboardLastFetchedAt == null ||
+      DateTime.now().difference(_leaderboardLastFetchedAt!) >=
+          kLeaderboardCooldown;
+
+  int get activeCompletedCount =>
+      allTasks.where((t) => t['completed'] == true).length;
+
+  int get totalCompletedTasksCount =>
+      archivedCompletedCount + activeCompletedCount;
+
+  int get totalTasksIncludingArchivedCount =>
+      allTasks.length + archivedCompletedCount;
+
+  int get completionRatePercent => totalTasksIncludingArchivedCount > 0
+      ? ((totalCompletedTasksCount / totalTasksIncludingArchivedCount) * 100)
+          .round()
+      : 0;
+
+  void _hydrateCumulativeStatsFromMap(Map<String, dynamic> st) {
+    final archived = (st['archivedCompletedCount'] as num?)?.toInt() ?? 0;
+    archivedCompletedCount = archived < 0 ? 0 : archived;
+
+    final rawBySubj = st['archivedCompletedBySubject'];
+    if (rawBySubj is Map) {
+      final parsed = <String, int>{};
+      rawBySubj.forEach((k, v) {
+        final key = k.toString().trim();
+        final count = (v as num?)?.toInt() ?? 0;
+        if (key.isNotEmpty && count > 0) {
+          parsed[key] = count;
+        }
+      });
+      archivedCompletedBySubject = parsed;
+    }
+
+    final totalFocus = (st['totalFocusMinutes'] as num?)?.toInt();
+    if (totalFocus != null && totalFocus >= 0) {
+      totalFocusMinutesAccumulated = totalFocus;
+    }
+  }
 
   AppColors get colors => AppColors.fromMode(themeMode);
   bool get isAdmin => user?.email != null && user!.email == adminEmail;
@@ -352,6 +438,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
           unlockedAchievements = ((st['unlockedAchievements'] as List?) ?? [])
               .map((e) => e.toString())
               .toList();
+          _hydrateCumulativeStatsFromMap(st);
         }
       }
     } catch (_) {}
@@ -359,11 +446,17 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _isDisposed = true;
     WidgetsBinding.instance.removeObserver(this);
     _toastTimer?.cancel();
     _focusTicker?.cancel();
     _focusAudioPlayer?.dispose();
     focusSecondsNotifier.dispose();
+    unawaited(_flushDebouncedTaskWrites());
+    for (final timer in _taskWriteDebounceTimers.values) {
+      timer.cancel();
+    }
+    _taskWriteDebounceTimers.clear();
     _cleanupUserListeners();
     _authSub?.cancel();
     _versionSub?.cancel();
@@ -377,32 +470,43 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _onAppResumed();
     } else if (state == AppLifecycleState.paused) {
+      unawaited(_flushDebouncedTaskWrites());
       _syncWidgetsNow();
     }
   }
 
   Future<void> _onAppResumed() async {
+    // App Resume Guard: rely on active cached streams & local state; never
+    // re-query Firestore collections or re-fetch updates on lifecycle resume.
     try {
       final prefs = await SharedPreferences.getInstance();
-      final cachedTasksRaw = prefs.getString(StorageKeys.tasksCache);
-      final cachedStatsRaw = prefs.getString(StorageKeys.statsCache);
-      final treeRaw = prefs.getString(StorageKeys.treeState);
       final q = await _readQueue();
 
-      if (cachedTasksRaw != null && cachedTasksRaw.isNotEmpty) {
-        final parsed = jsonDecode(cachedTasksRaw);
-        if (parsed is List) {
-          allTasks = parsed.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      if (allTasks.isEmpty) {
+        final cachedTasksRaw = prefs.getString(StorageKeys.tasksCache);
+        if (cachedTasksRaw != null && cachedTasksRaw.isNotEmpty) {
+          final parsed = jsonDecode(cachedTasksRaw);
+          if (parsed is List) {
+            allTasks = parsed
+                .map((e) => Map<String, dynamic>.from(e as Map))
+                .toList();
+          }
         }
       }
-      if (cachedStatsRaw != null && cachedStatsRaw.isNotEmpty) {
-        final st = Map<String, dynamic>.from(jsonDecode(cachedStatsRaw) as Map);
-        userStats = st;
-        totalEarnedPoints = (st['totalPoints'] as num?)?.toInt() ?? 0;
-        unlockedAchievements = ((st['unlockedAchievements'] as List?) ?? [])
-            .map((e) => e.toString())
-            .toList();
+      if (userStats.isEmpty) {
+        final cachedStatsRaw = prefs.getString(StorageKeys.statsCache);
+        if (cachedStatsRaw != null && cachedStatsRaw.isNotEmpty) {
+          final st =
+              Map<String, dynamic>.from(jsonDecode(cachedStatsRaw) as Map);
+          userStats = st;
+          totalEarnedPoints = (st['totalPoints'] as num?)?.toInt() ?? 0;
+          unlockedAchievements = ((st['unlockedAchievements'] as List?) ?? [])
+              .map((e) => e.toString())
+              .toList();
+          _hydrateCumulativeStatsFromMap(st);
+        }
       }
+      final treeRaw = prefs.getString(StorageKeys.treeState);
       if (treeRaw != null && treeRaw.isNotEmpty) {
         final tr = Map<String, dynamic>.from(jsonDecode(treeRaw) as Map);
         if (tr['treeHealth'] != null) {
@@ -414,7 +518,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       pendingSyncCount = q.length;
       await _syncFromNativePomodoroState();
-      notifyListeners();
+      if (!_isDisposed) notifyListeners();
       _syncWidgetsNow();
       if (allTasks.isNotEmpty) {
         unawaited(NotificationService.rescheduleAllActiveReminders(allTasks));
@@ -422,7 +526,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (examDate != null && examDate!.isNotEmpty) {
         unawaited(NotificationService.scheduleExamAlerts(examDate));
       }
-      if (!isOffline) {
+      if (!isOffline && q.isNotEmpty) {
         syncOfflineQueue();
       }
     } catch (_) {}
@@ -445,7 +549,23 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       widgetAccent: widgetAccent,
       widgetStyle: widgetStyle,
       appThemeMode: themeMode,
+      taskSortOrder: taskSortOrder,
+      archivedCompletedCount: archivedCompletedCount,
     );
+  }
+
+  Future<void> setTaskSortOrder(String nextOrder) async {
+    final valid = sortOptions.any((s) => s.value == nextOrder)
+        ? nextOrder
+        : 'deadline';
+    if (taskSortOrder == valid) return;
+    taskSortOrder = valid;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(StorageKeys.taskSortOrder, valid);
+    } catch (_) {}
+    notifyListeners();
+    await _syncWidgetsAsync();
   }
 
   Future<void> _loadPersistedPreferences() async {
@@ -464,6 +584,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       final savedTheme = prefs.getString(StorageKeys.themeMode);
       if (savedTheme == 'dark' || savedTheme == 'light') {
         themeMode = savedTheme!;
+      }
+      final savedSortOrder = prefs.getString(StorageKeys.taskSortOrder);
+      if (savedSortOrder != null &&
+          sortOptions.any((s) => s.value == savedSortOrder)) {
+        taskSortOrder = savedSortOrder;
       }
 
       notificationTone = await NotificationService.getSelectedNotificationTone();
@@ -500,6 +625,22 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
               .map((e) => Map<String, dynamic>.from(e as Map))
               .toList(),
         );
+      }
+
+      final lbRaw = prefs.getString(StorageKeys.leaderboardCache);
+      if (lbRaw != null && lbRaw.isNotEmpty) {
+        final parsedLb = Map<String, dynamic>.from(jsonDecode(lbRaw) as Map);
+        final fetchedAtMs = (parsedLb['fetchedAtMs'] as num?)?.toInt() ?? 0;
+        if (fetchedAtMs > 0) {
+          _leaderboardLastFetchedAt =
+              DateTime.fromMillisecondsSinceEpoch(fetchedAtMs);
+        }
+        final rowsList = (parsedLb['rows'] as List?) ?? const [];
+        cachedLeaderboardRows = rowsList
+            .whereType<Map>()
+            .map((m) => LeaderboardRow.fromJson(Map<String, dynamic>.from(m)))
+            .where((r) => r.uid.isNotEmpty)
+            .toList();
       }
 
       await _restoreLocalAndNativePomodoro(prefs);
@@ -628,12 +769,13 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     return compareSemver(a.latestVersion, b.latestVersion) >= 0 ? a : b;
   }
 
-  Future<void> _refreshAvailableUpdate() async {
+  Future<void> _refreshAvailableUpdate({bool forceRefresh = false}) async {
     final detected = await AppUpdateService.checkForUpdate(
       firestoreCandidate: _bestFirestoreCandidate(),
+      forceRefresh: forceRefresh,
     );
     updateInfo = detected;
-    notifyListeners();
+    if (!_isDisposed) notifyListeners();
 
     if (detected != null) {
       try {
@@ -657,11 +799,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     checkingForUpdates = true;
     notifyListeners();
     try {
-      await _refreshAvailableUpdate();
+      await _refreshAvailableUpdate(forceRefresh: true);
       return updateInfo;
     } finally {
       checkingForUpdates = false;
-      notifyListeners();
+      if (!_isDisposed) notifyListeners();
     }
   }
 
@@ -733,7 +875,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         user = currentUser;
         authLoading = false;
         notifyListeners();
-        unawaited(fetchCommunityReviews().catchError((_) => cachedCommunityReviews));
+        if (cachedCommunityReviews.totalCount == 0) {
+          unawaited(
+              fetchCommunityReviews().catchError((_) => cachedCommunityReviews));
+        }
 
         try {
           final prefs = await SharedPreferences.getInstance();
@@ -744,7 +889,9 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
           if (cachedTasksRaw != null && cachedTasksRaw.isNotEmpty) {
             final parsed = jsonDecode(cachedTasksRaw);
             if (parsed is List) {
-              allTasks = parsed.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+              allTasks = _deduplicateTasks(
+                parsed.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+              );
             }
           }
           if (cachedClassesRaw != null && cachedClassesRaw.isNotEmpty) {
@@ -760,6 +907,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             unlockedAchievements = ((st['unlockedAchievements'] as List?) ?? [])
                 .map((e) => e.toString())
                 .toList();
+            _hydrateCumulativeStatsFromMap(st);
           }
           notifyListeners();
           _syncWidgetsNow();
@@ -770,16 +918,26 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         _tasksSub = _db
             .collection('tasks')
             .where('userId', isEqualTo: currentUser.uid)
+            .limit(300)
             .snapshots()
             .listen(
           (snapshot) async {
+            final nowIso = DateTime.now().toUtc().toIso8601String();
             final rawList = snapshot.docs
                 .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
                 .toList();
             final list = <Map<String, dynamic>>[];
             for (final item in rawList) {
-              final wasHiddenCompleted = (item['completed'] == true ||
-                      item['isCompleted'] == true) &&
+              final isDone =
+                  item['completed'] == true || item['isCompleted'] == true;
+              final existingCompletedAt =
+                  item['completedAt']?.toString().trim() ?? '';
+              final resolvedCompletedAt = isDone && existingCompletedAt.isEmpty
+                  ? (item['updatedAt']?.toString().trim().isNotEmpty == true
+                      ? item['updatedAt'].toString().trim()
+                      : nowIso)
+                  : item['completedAt'];
+              final wasHiddenCompleted = isDone &&
                   (item['isCleared'] == true ||
                       item['cleared'] == true ||
                       item['isArchived'] == true ||
@@ -791,6 +949,8 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
                   ...item,
                   'completed': true,
                   'isCompleted': true,
+                  if (resolvedCompletedAt != null)
+                    'completedAt': resolvedCompletedAt,
                   'isCleared': false,
                   'cleared': false,
                   'isArchived': false,
@@ -798,26 +958,26 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
                   'deleted': false,
                   'isDeleted': false,
                 });
+              } else if (isDone &&
+                  existingCompletedAt.isEmpty &&
+                  resolvedCompletedAt != null) {
+                list.add({
+                  ...item,
+                  'completedAt': resolvedCompletedAt,
+                });
               } else {
                 list.add(item);
               }
             }
 
             final queue = await _readQueue();
-            final pendingAdds = queue
-                .where((q) => q['type'] == 'ADD_TASK')
-                .map((q) => <String, dynamic>{
-                      'id': q['tempId'],
-                      ...Map<String, dynamic>.from(q['payload'] as Map),
-                      '_pendingSync': true,
-                    })
-                .toList();
-            final merged = [...pendingAdds, ...list];
+            final merged = _mergeRemoteAndQueuedTasks(list, queue);
 
             allTasks = merged;
             _saveJsonPref(StorageKeys.tasksCache, merged);
 
             unawaited(NotificationService.rescheduleAllActiveReminders(merged));
+            unawaited(_pruneExpiredCompletedTasks(currentUser.uid));
 
             if (userStats['totalPoints'] != null) {
               totalEarnedPoints = (userStats['totalPoints'] as num).toInt();
@@ -845,6 +1005,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         _classesSub = _db
             .collection('classes')
             .where('userId', isEqualTo: currentUser.uid)
+            .limit(100)
             .snapshots()
             .listen(
           (snapshot) {
@@ -896,6 +1057,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
               unlockedAchievements = ((data['unlockedAchievements'] as List?) ?? [])
                   .map((e) => e.toString())
                   .toList();
+              _hydrateCumulativeStatsFromMap(data);
               if (data.containsKey('examDate')) {
                 examDate = data['examDate']?.toString();
               }
@@ -962,6 +1124,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         _newsSub = _db
             .collection('news')
             .orderBy('createdAt', descending: true)
+            .limit(50)
             .snapshots()
             .listen(
           (snapshot) {
@@ -1057,6 +1220,101 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  List<Map<String, dynamic>> _deduplicateTasks(
+    List<Map<String, dynamic>> source,
+  ) {
+    final byId = <String, Map<String, dynamic>>{};
+    for (final t in source) {
+      final id = t['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      if (!byId.containsKey(id)) {
+        byId[id] = t;
+      } else {
+        final existing = byId[id]!;
+        final existingPending = existing['_pendingSync'] == true;
+        final nextPending = t['_pendingSync'] == true;
+        if (existingPending && !nextPending) {
+          byId[id] = t;
+        }
+      }
+    }
+    return byId.values.toList();
+  }
+
+  List<Map<String, dynamic>> _mergeRemoteAndQueuedTasks(
+    List<Map<String, dynamic>> remoteList,
+    List<Map<String, dynamic>> queue,
+  ) {
+    final byId = <String, Map<String, dynamic>>{};
+    final orderedIds = <String>[];
+
+    void upsert(Map<String, dynamic> task, {bool prepend = false}) {
+      final id = task['id']?.toString() ?? '';
+      if (id.isEmpty) return;
+      if (!byId.containsKey(id)) {
+        if (prepend) {
+          orderedIds.insert(0, id);
+        } else {
+          orderedIds.add(id);
+        }
+      }
+      byId[id] = task;
+    }
+
+    for (final item in remoteList) {
+      upsert(item);
+    }
+
+    // Apply queued local mutations strictly by canonical task ID
+    final deletedIds = <String>{};
+    for (final q in queue) {
+      final type = q['type']?.toString();
+      if (type == 'ADD_TASK') {
+        final id = (q['taskId'] ?? q['tempId'])?.toString() ?? '';
+        if (id.isEmpty || byId.containsKey(id)) continue;
+        final payload = q['payload'] is Map
+            ? Map<String, dynamic>.from(q['payload'] as Map)
+            : <String, dynamic>{};
+        upsert(
+          <String, dynamic>{
+            'id': id,
+            ...payload,
+            '_pendingSync': true,
+          },
+          prepend: true,
+        );
+      } else if (type == 'UPDATE_TASK') {
+        final id = q['taskId']?.toString() ?? '';
+        if (id.isNotEmpty && byId.containsKey(id) && q['payload'] is Map) {
+          byId[id] = <String, dynamic>{
+            ...byId[id]!,
+            ...Map<String, dynamic>.from(q['payload'] as Map),
+            '_pendingSync': true,
+          };
+        }
+      } else if (type == 'TOGGLE_TASK') {
+        final id = q['taskId']?.toString() ?? '';
+        if (id.isNotEmpty && byId.containsKey(id) && q['taskPatch'] is Map) {
+          byId[id] = <String, dynamic>{
+            ...byId[id]!,
+            ...Map<String, dynamic>.from(q['taskPatch'] as Map),
+            '_pendingSync': true,
+          };
+        }
+      } else if (type == 'DELETE_TASK') {
+        final id = q['taskId']?.toString() ?? '';
+        if (id.isNotEmpty) {
+          deletedIds.add(id);
+        }
+      }
+    }
+
+    return [
+      for (final id in orderedIds)
+        if (!deletedIds.contains(id) && byId.containsKey(id)) byId[id]!,
+    ];
+  }
+
   Future<void> _writeQueue(List<Map<String, dynamic>> queue) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -1091,42 +1349,76 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
 
     final idMap = <String, String>{};
-    final remaining = <Map<String, dynamic>>[];
+    final syncedTaskIds = <String>{};
+    final workingQueue = List<Map<String, dynamic>>.from(queue);
     int syncedCount = 0;
 
     try {
-      for (int i = 0; i < queue.length; i++) {
-        final item = queue[i];
+      while (workingQueue.isNotEmpty) {
+        final item = workingQueue.first;
         try {
           final type = item['type']?.toString();
           if (type == 'ADD_TASK') {
             final payload = Map<String, dynamic>.from(item['payload'] as Map);
-            final ref = await _db.collection('tasks').add({
-              ...payload,
-              'userId': current.uid,
-              'userEmail': current.email,
-            });
-            final tempId = item['tempId']?.toString();
-            if (tempId != null) idMap[tempId] = ref.id;
+            final canonicalId =
+                (item['taskId'] ?? item['tempId'])?.toString() ?? '';
+            if (canonicalId.isNotEmpty && !canonicalId.startsWith('local_')) {
+              await _db.collection('tasks').doc(canonicalId).set(
+                {
+                  ...payload,
+                  'userId': current.uid,
+                  'userEmail': current.email,
+                },
+                SetOptions(merge: true),
+              );
+              syncedTaskIds.add(canonicalId);
+            } else {
+              // Legacy pre-v2.2.8 local_ item migration: create doc & deduplicate local entry
+              final ref = await _db.collection('tasks').add({
+                ...payload,
+                'userId': current.uid,
+                'userEmail': current.email,
+              });
+              if (canonicalId.isNotEmpty) {
+                idMap[canonicalId] = ref.id;
+                allTasks = _deduplicateTasks(
+                  allTasks
+                      .map((t) => t['id'] == canonicalId
+                          ? <String, dynamic>{...t, 'id': ref.id}
+                          : t)
+                      .toList(),
+                );
+              }
+              syncedTaskIds.add(ref.id);
+            }
             syncedCount++;
           } else if (type == 'UPDATE_TASK') {
             final rawId = item['taskId']?.toString() ?? '';
             final realId = idMap[rawId] ?? rawId;
-            if (!realId.startsWith('local_')) {
-              await _db
-                  .collection('tasks')
-                  .doc(realId)
-                  .update(Map<String, dynamic>.from(item['payload'] as Map));
+            if (realId.isNotEmpty && !realId.startsWith('local_')) {
+              await _db.collection('tasks').doc(realId).set(
+                {
+                  ...Map<String, dynamic>.from(item['payload'] as Map),
+                  'userId': current.uid,
+                  'userEmail': current.email,
+                },
+                SetOptions(merge: true),
+              );
+              syncedTaskIds.add(realId);
               syncedCount++;
             }
           } else if (type == 'TOGGLE_TASK') {
             final rawId = item['taskId']?.toString() ?? '';
             final realId = idMap[rawId] ?? rawId;
-            if (!realId.startsWith('local_')) {
-              await _db
-                  .collection('tasks')
-                  .doc(realId)
-                  .update(Map<String, dynamic>.from(item['taskPatch'] as Map));
+            if (realId.isNotEmpty && !realId.startsWith('local_')) {
+              await _db.collection('tasks').doc(realId).set(
+                {
+                  ...Map<String, dynamic>.from(item['taskPatch'] as Map),
+                  'userId': current.uid,
+                  'userEmail': current.email,
+                },
+                SetOptions(merge: true),
+              );
               if (item['statsDelta'] is Map) {
                 final sd = Map<String, dynamic>.from(item['statsDelta'] as Map);
                 await _db.collection('userStats').doc(current.uid).set(
@@ -1146,12 +1438,13 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
                   SetOptions(merge: true),
                 );
               }
+              syncedTaskIds.add(realId);
               syncedCount++;
             }
           } else if (type == 'DELETE_TASK') {
             final rawId = item['taskId']?.toString() ?? '';
             final realId = idMap[rawId] ?? rawId;
-            if (!realId.startsWith('local_')) {
+            if (realId.isNotEmpty && !realId.startsWith('local_')) {
               await _db.collection('tasks').doc(realId).delete();
               syncedCount++;
             }
@@ -1169,17 +1462,43 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
               syncedCount++;
             }
           }
+          // Remove succeeded entry immediately so Firestore snapshot listeners
+          // never merge a committed entry alongside the live Firestore document.
+          workingQueue.removeAt(0);
+          await _writeQueue(workingQueue);
         } catch (err) {
           if (_isNetworkFailure(err)) {
-            remaining.addAll(queue.sublist(i));
+            await _writeQueue(workingQueue);
             break;
           }
           debugPrint('Skipping failed queued item: ${item['type']} $err');
+          workingQueue.removeAt(0);
+          await _writeQueue(workingQueue);
         }
       }
 
-      await _writeQueue(remaining);
-      if (syncedCount > 0 && remaining.isEmpty) {
+      if (syncedTaskIds.isNotEmpty) {
+        final queuedRemainingIds = workingQueue
+            .map((q) => (q['taskId'] ?? q['tempId'])?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet();
+        allTasks = _deduplicateTasks(
+          allTasks.map((t) {
+            final tid = t['id']?.toString() ?? '';
+            if (syncedTaskIds.contains(tid) &&
+                !queuedRemainingIds.contains(tid) &&
+                t['_pendingSync'] == true) {
+              final copy = Map<String, dynamic>.from(t);
+              copy.remove('_pendingSync');
+              return copy;
+            }
+            return t;
+          }).toList(),
+        );
+        await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+      }
+
+      if (syncedCount > 0 && workingQueue.isEmpty) {
         showToast(
           'Synced $syncedCount offline change${syncedCount != 1 ? 's' : ''} to cloud.',
           type: 'success',
@@ -1929,6 +2248,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> updateALProfile({
     String? displayName,
     String? nickname,
+    String? bioOrSchool,
     String? avatar,
     String? avatarType,
     String? birthday,
@@ -1936,6 +2256,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     String? streamId,
     List<String>? subjects,
     String? districtId,
+    String? targetGoal,
     String toastMessage = 'Profile updated!',
   }) async {
     final current = _auth.currentUser;
@@ -1955,6 +2276,12 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (nickname != null && nickname.trim().isNotEmpty) {
       patch['nickname'] = nickname.trim();
+    }
+    if (bioOrSchool != null) {
+      patch['school'] = bioOrSchool.trim();
+    }
+    if (targetGoal != null) {
+      patch['targetGoal'] = targetGoal.trim();
     }
     if (avatar != null && avatar.isNotEmpty) {
       patch['avatar'] = avatar;
@@ -1986,22 +2313,36 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       uniDistrictId = districtId.trim();
     }
 
+    final mirrorKeys = ['nickname', 'avatar', 'avatarType', 'examDate', 'showInLeaderboard'];
+    final statsMirror = <String, dynamic>{
+      for (final k in mirrorKeys)
+        if (patch.containsKey(k)) k: patch[k],
+      if (normalizedExam.isNotEmpty) 'examDisplayMode': examDisplayMode,
+    };
+
     userProfile = {...userProfile, ...patch};
+    if (statsMirror.isNotEmpty) {
+      userStats = {...userStats, ...statsMirror};
+      await _saveJsonPref(StorageKeys.statsCache, userStats);
+    }
     notifyListeners();
     _syncWidgetsNow();
 
     if (!isOffline) {
-      await _db.collection('users').doc(current.uid).set(patch, SetOptions(merge: true));
-      if (normalizedExam.isNotEmpty) {
-        await _db.collection('userStats').doc(current.uid).set(
-          {
-            'examDate': normalizedExam,
-            'examDisplayMode': examDisplayMode,
-            'updatedAt': nowIso,
-          },
+      final batch = _db.batch();
+      batch.set(
+        _db.collection('users').doc(current.uid),
+        patch,
+        SetOptions(merge: true),
+      );
+      if (statsMirror.isNotEmpty) {
+        batch.set(
+          _db.collection('userStats').doc(current.uid),
+          {...statsMirror, 'updatedAt': nowIso},
           SetOptions(merge: true),
-        ).catchError((_) {});
+        );
       }
+      await batch.commit();
     }
     await _saveJsonPref(StorageKeys.uniConfig, {
       'streamId': uniStreamId,
@@ -2090,19 +2431,22 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'createdAt': DateTime.now().toUtc().toIso8601String(),
     };
 
+    // Generate the canonical Firestore document ID upfront so local cache,
+    // offline queue, reminders, and Firestore always share one deterministic ID.
+    final canonicalDocRef = _db.collection('tasks').doc();
+    final taskId = canonicalDocRef.id;
+
     Future<bool> saveOffline() async {
-      final tempId =
-          'local_${DateTime.now().millisecondsSinceEpoch}_${math.Random().nextInt(99999)}';
       final localTask = <String, dynamic>{
-        'id': tempId,
+        'id': taskId,
         ...payload,
         '_pendingSync': true,
       };
-      allTasks = [localTask, ...allTasks];
+      allTasks = _deduplicateTasks([localTask, ...allTasks]);
       await _saveJsonPref(StorageKeys.tasksCache, allTasks);
       await _enqueueOfflineAction({
         'type': 'ADD_TASK',
-        'tempId': tempId,
+        'taskId': taskId,
         'payload': payload,
       });
       await NotificationService.scheduleTaskReminders(
@@ -2119,13 +2463,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (isOffline) return await saveOffline();
 
     try {
-      final ref = await _db.collection('tasks').add(payload);
-      final addedTask = <String, dynamic>{'id': ref.id, ...payload};
-      if (!allTasks.any((t) => t['id'] == ref.id)) {
-        allTasks = [addedTask, ...allTasks];
-        await _saveJsonPref(StorageKeys.tasksCache, allTasks);
-        notifyListeners();
-      }
+      await canonicalDocRef.set(payload);
+      final addedTask = <String, dynamic>{'id': taskId, ...payload};
+      allTasks = _deduplicateTasks([addedTask, ...allTasks]);
+      await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+      notifyListeners();
       await NotificationService.scheduleTaskReminders(
         addedTask,
         null,
@@ -2189,16 +2531,28 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       showToast('Updated offline. Will sync when online.', type: 'info');
     }
 
+    _clearPendingTaskDebounce(taskId);
+
     if (isOffline || taskId.startsWith('local_')) {
       await saveOffline();
       return;
     }
 
     try {
-      await _db.collection('tasks').doc(taskId).update(patch);
-      allTasks = allTasks
-          .map((t) => t['id'] == taskId ? {...t, ...patch} : t)
-          .toList();
+      final fullPayload = <String, dynamic>{
+        ...?existing,
+        ...patch,
+        if (user?.uid != null) 'userId': user!.uid,
+        if (user?.email != null) 'userEmail': user!.email,
+      };
+      await _db.collection('tasks').doc(taskId).set(
+            fullPayload,
+            SetOptions(merge: true),
+          );
+      _lastSyncedTaskPayloadHashes[taskId] = _taskSyncHash(fullPayload);
+      allTasks = _deduplicateTasks(
+        allTasks.map((t) => t['id'] == taskId ? {...t, ...patch} : t).toList(),
+      );
       await _saveJsonPref(StorageKeys.tasksCache, allTasks);
       notifyListeners();
       await _syncWidgetsAsync();
@@ -2217,6 +2571,232 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  String _taskSyncHash(Map<String, dynamic> taskData) {
+    final normalized = <String, dynamic>{};
+    final keys = taskData.keys.toList()..sort();
+    for (final k in keys) {
+      if (k == 'updatedAt' || k == '_pendingSync') continue;
+      normalized[k] = taskData[k];
+    }
+    return jsonEncode(normalized);
+  }
+
+  void _clearPendingTaskDebounce(String taskId) {
+    _taskWriteDebounceTimers.remove(taskId)?.cancel();
+    _pendingDebouncedTaskPatches.remove(taskId);
+  }
+
+  void _scheduleDebouncedTaskSync(String taskId, Map<String, dynamic> payload) {
+    _pendingDebouncedTaskPatches[taskId] = payload;
+    _taskWriteDebounceTimers.remove(taskId)?.cancel();
+    _taskWriteDebounceTimers[taskId] = Timer(
+      const Duration(seconds: 2),
+      () => unawaited(_flushSingleDebouncedTask(taskId)),
+    );
+  }
+
+  Future<void> _flushSingleDebouncedTask(String taskId) async {
+    _taskWriteDebounceTimers.remove(taskId)?.cancel();
+    final payload = _pendingDebouncedTaskPatches.remove(taskId);
+    if (payload == null) return;
+
+    final hash = _taskSyncHash(payload);
+    if (_lastSyncedTaskPayloadHashes[taskId] == hash) return;
+
+    if (isOffline || taskId.startsWith('local_')) {
+      await _enqueueOfflineAction({
+        'type': 'UPDATE_TASK',
+        'taskId': taskId,
+        'payload': {
+          'subtasks': payload['subtasks'],
+          'updatedAt': payload['updatedAt'],
+        },
+      });
+      return;
+    }
+
+    try {
+      await _db
+          .collection('tasks')
+          .doc(taskId)
+          .set(payload, SetOptions(merge: true));
+      _lastSyncedTaskPayloadHashes[taskId] = hash;
+    } catch (e) {
+      if (_isNetworkFailure(e)) {
+        isOffline = true;
+        await _enqueueOfflineAction({
+          'type': 'UPDATE_TASK',
+          'taskId': taskId,
+          'payload': {
+            'subtasks': payload['subtasks'],
+            'updatedAt': payload['updatedAt'],
+          },
+        });
+        if (!_isDisposed) notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _flushDebouncedTaskWrites() async {
+    final pendingIds = _pendingDebouncedTaskPatches.keys.toList();
+    if (pendingIds.isEmpty) return;
+    await Future.wait(pendingIds.map(_flushSingleDebouncedTask));
+  }
+
+  Future<void> _pruneExpiredCompletedTasks(String uid) async {
+    if (_pruningExpiredTasks || _isDeletingAccount || _isDisposed || isOffline) {
+      return;
+    }
+    if (_auth.currentUser?.uid != uid) return;
+
+    final now = DateTime.now();
+    final expired = allTasks
+        .where(
+          (t) =>
+              t['_pendingSync'] != true &&
+              isCompletedTaskExpired(t, now),
+        )
+        .take(400)
+        .toList();
+    if (expired.isEmpty) return;
+
+    _pruningExpiredTasks = true;
+    try {
+      final expiredIds = <String>{};
+      final nextBySubject = Map<String, int>.from(archivedCompletedBySubject);
+      for (final task in expired) {
+        final id = task['id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        expiredIds.add(id);
+        _clearPendingTaskDebounce(id);
+        _lastSyncedTaskPayloadHashes.remove(id);
+        final rawSubj = task['className']?.toString().trim() ?? '';
+        final subjKey = rawSubj.isNotEmpty ? rawSubj : 'General Study';
+        nextBySubject[subjKey] = (nextBySubject[subjKey] ?? 0) + 1;
+      }
+      if (expiredIds.isEmpty) return;
+
+      final addedCount = expiredIds.length;
+      final nextArchivedTotal = archivedCompletedCount + addedCount;
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+
+      final batch = _db.batch();
+      for (final id in expiredIds) {
+        if (!id.startsWith('local_')) {
+          batch.delete(_db.collection('tasks').doc(id));
+        }
+      }
+      final archiveStatsPatch = <String, dynamic>{
+        'archivedCompletedCount': FieldValue.increment(addedCount),
+        'archivedCompletedBySubject': nextBySubject,
+        'updatedAt': nowIso,
+      };
+      batch.set(
+        _db.collection('userStats').doc(uid),
+        archiveStatsPatch,
+        SetOptions(merge: true),
+      );
+      batch.set(
+        _db.collection('users').doc(uid),
+        archiveStatsPatch,
+        SetOptions(merge: true),
+      );
+
+      await batch.commit();
+
+      archivedCompletedCount = nextArchivedTotal;
+      archivedCompletedBySubject = nextBySubject;
+      allTasks = allTasks
+          .where((t) => !expiredIds.contains(t['id']?.toString() ?? ''))
+          .toList();
+      userStats = {
+        ...userStats,
+        'archivedCompletedCount': nextArchivedTotal,
+        'archivedCompletedBySubject': nextBySubject,
+      };
+      userProfile = {
+        ...userProfile,
+        'archivedCompletedCount': nextArchivedTotal,
+        'archivedCompletedBySubject': nextBySubject,
+      };
+      await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+      await _saveJsonPref(StorageKeys.statsCache, userStats);
+      if (!_isDisposed) {
+        notifyListeners();
+        _syncWidgetsNow();
+      }
+    } catch (e) {
+      debugPrint('Prune expired tasks skipped: $e');
+    } finally {
+      _pruningExpiredTasks = false;
+    }
+  }
+
+  Future<void> toggleTaskSubtask(String taskId, int subtaskIndex) async {
+    final idx = allTasks.indexWhere((t) => t['id'] == taskId);
+    if (idx == -1) return;
+    final task = allTasks[idx];
+    final rawSubtasks = (task['subtasks'] as List?) ?? [];
+    if (subtaskIndex < 0 || subtaskIndex >= rawSubtasks.length) return;
+
+    final seedPayload = <String, dynamic>{
+      ...task,
+      if (user?.uid != null) 'userId': user!.uid,
+      if (user?.email != null) 'userEmail': user!.email,
+    };
+    _lastSyncedTaskPayloadHashes.putIfAbsent(
+      taskId,
+      () => _taskSyncHash(seedPayload),
+    );
+
+    final updatedSubtasks = rawSubtasks.asMap().entries.map((entry) {
+      final map = Map<String, dynamic>.from(entry.value as Map);
+      if (entry.key == subtaskIndex) {
+        map['done'] = !(map['done'] == true);
+      }
+      return map;
+    }).toList();
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final updatedTask = {
+      ...task,
+      'subtasks': updatedSubtasks,
+      'updatedAt': nowIso,
+      if (isOffline || taskId.startsWith('local_')) '_pendingSync': true,
+    };
+
+    allTasks = [
+      for (int i = 0; i < allTasks.length; i++)
+        i == idx ? updatedTask : allTasks[i],
+    ];
+    await _saveJsonPref(StorageKeys.tasksCache, allTasks);
+    notifyListeners();
+    _syncWidgetsNow();
+
+    final fullPayload = <String, dynamic>{
+      ...task,
+      'subtasks': updatedSubtasks,
+      'updatedAt': nowIso,
+      if (user?.uid != null) 'userId': user!.uid,
+      if (user?.email != null) 'userEmail': user!.email,
+    };
+
+    if (isOffline || taskId.startsWith('local_')) {
+      _clearPendingTaskDebounce(taskId);
+      await _enqueueOfflineAction({
+        'type': 'UPDATE_TASK',
+        'taskId': taskId,
+        'payload': {
+          'subtasks': updatedSubtasks,
+          'updatedAt': nowIso,
+        },
+      });
+      return;
+    }
+
+    _scheduleDebouncedTaskSync(taskId, fullPayload);
+  }
+
   void deleteTask(String taskId) {
     showConfirm(
       ConfirmOptions(
@@ -2226,6 +2806,8 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         confirmText: 'Delete',
         danger: true,
         onConfirm: () async {
+          _clearPendingTaskDebounce(taskId);
+          _lastSyncedTaskPayloadHashes.remove(taskId);
           await NotificationService.cancelTaskReminders(taskId);
           Future<void> removeLocally() async {
             allTasks = allTasks.where((t) => t['id'] != taskId).toList();
@@ -2323,6 +2905,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> toggleTask(String taskId, bool currentStatus) async {
     if (_processingTasks.contains(taskId)) return;
     _processingTasks.add(taskId);
+    _clearPendingTaskDebounce(taskId);
     try {
       final idx = allTasks.indexWhere((t) => t['id'] == taskId);
       final current = _auth.currentUser;
@@ -2403,9 +2986,20 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
           notifyListeners();
           await _syncWidgetsAsync();
 
-          await _db.collection('tasks').doc(taskId).update(taskPatch);
+          final batch = _db.batch();
+          batch.set(
+            _db.collection('tasks').doc(taskId),
+            {
+              ...task,
+              ...taskPatch,
+              'userId': current.uid,
+              'userEmail': current.email,
+            },
+            SetOptions(merge: true),
+          );
           if (statsNow['totalPoints'] != null) {
-            await _db.collection('userStats').doc(current.uid).set(
+            batch.set(
+              _db.collection('userStats').doc(current.uid),
               {
                 'totalPoints': newPoints,
                 'completedTasks': newCompleted,
@@ -2415,6 +3009,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
               SetOptions(merge: true),
             );
           }
+          await batch.commit();
           await NotificationService.scheduleTaskReminders({...task, ...taskPatch});
           showToast('Task reopened.', type: 'info');
         } catch (err) {
@@ -2523,8 +3118,19 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
           await _saveJsonPref(StorageKeys.statsCache, userStats);
           notifyListeners();
           await _syncWidgetsAsync();
-          await _db.collection('tasks').doc(taskId).update(taskPatch);
-          await _db.collection('userStats').doc(current.uid).set(
+          final batch = _db.batch();
+          batch.set(
+            _db.collection('tasks').doc(taskId),
+            {
+              ...task,
+              ...taskPatch,
+              'userId': current.uid,
+              'userEmail': current.email,
+            },
+            SetOptions(merge: true),
+          );
+          batch.set(
+            _db.collection('userStats').doc(current.uid),
             {
               'totalPoints': FieldValue.increment(res.totalAddedPoints),
               'completedTasks': FieldValue.increment(1),
@@ -2538,6 +3144,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             },
             SetOptions(merge: true),
           );
+          await batch.commit();
           if (res.newlyUnlocked.isNotEmpty) {
             showToast('Achievement Unlocked: ${res.newlyUnlocked.first}!',
                 type: 'achievement');
@@ -2782,14 +3389,31 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> updateNickname(String newNick) async {
     final current = _auth.currentUser;
     if (current == null) return;
-    await _db.collection('users').doc(current.uid).set(
-      {
-        'nickname': newNick.trim(),
-        'updatedAt': DateTime.now().toUtc().toIso8601String(),
-      },
+    final clean = newNick.trim();
+    if (clean.isEmpty ||
+        clean == (userProfile['nickname']?.toString().trim() ?? '')) {
+      return;
+    }
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final patch = {
+      'nickname': clean,
+      'updatedAt': nowIso,
+    };
+    final batch = _db.batch();
+    batch.set(
+      _db.collection('users').doc(current.uid),
+      patch,
       SetOptions(merge: true),
     );
-    userProfile = {...userProfile, 'nickname': newNick.trim()};
+    batch.set(
+      _db.collection('userStats').doc(current.uid),
+      patch,
+      SetOptions(merge: true),
+    );
+    await batch.commit();
+    userProfile = {...userProfile, 'nickname': clean};
+    userStats = {...userStats, 'nickname': clean};
+    await _saveJsonPref(StorageKeys.statsCache, userStats);
     notifyListeners();
     showToast('Nickname updated!', type: 'success');
   }
@@ -2797,15 +3421,31 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> updateAvatar(String avatar, [String avatarType = 'icon']) async {
     final current = _auth.currentUser;
     if (current == null) return;
-    await _db.collection('users').doc(current.uid).set(
-      {
-        'avatar': avatar,
-        'avatarType': avatarType,
-        'updatedAt': DateTime.now().toUtc().toIso8601String(),
-      },
+    if (avatar == userProfile['avatar']?.toString() &&
+        avatarType == (userProfile['avatarType']?.toString() ?? 'icon')) {
+      return;
+    }
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final patch = {
+      'avatar': avatar,
+      'avatarType': avatarType,
+      'updatedAt': nowIso,
+    };
+    final batch = _db.batch();
+    batch.set(
+      _db.collection('users').doc(current.uid),
+      patch,
       SetOptions(merge: true),
     );
+    batch.set(
+      _db.collection('userStats').doc(current.uid),
+      patch,
+      SetOptions(merge: true),
+    );
+    await batch.commit();
     userProfile = {...userProfile, 'avatar': avatar, 'avatarType': avatarType};
+    userStats = {...userStats, 'avatar': avatar, 'avatarType': avatarType};
+    await _saveJsonPref(StorageKeys.statsCache, userStats);
     notifyListeners();
     showToast(
       avatarType == 'photo' ? 'Profile photo updated!' : 'Avatar icon updated!',
@@ -2818,14 +3458,32 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (current == null) return;
     final newValue = userProfile['showInLeaderboard'] != true;
     try {
-      await _db.collection('users').doc(current.uid).set(
-        {
-          'showInLeaderboard': newValue,
-          'updatedAt': DateTime.now().toUtc().toIso8601String(),
-        },
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final patch = {
+        'showInLeaderboard': newValue,
+        'updatedAt': nowIso,
+      };
+      final batch = _db.batch();
+      batch.set(
+        _db.collection('users').doc(current.uid),
+        patch,
         SetOptions(merge: true),
       );
+      batch.set(
+        _db.collection('userStats').doc(current.uid),
+        patch,
+        SetOptions(merge: true),
+      );
+      await batch.commit();
       userProfile = {...userProfile, 'showInLeaderboard': newValue};
+      userStats = {...userStats, 'showInLeaderboard': newValue};
+      await _saveJsonPref(StorageKeys.statsCache, userStats);
+      if (!newValue && cachedLeaderboardRows.isNotEmpty) {
+        cachedLeaderboardRows = cachedLeaderboardRows
+            .where((r) => r.uid != current.uid)
+            .toList();
+      }
+      _leaderboardLastFetchedAt = null;
       notifyListeners();
       showToast(
         newValue ? 'Visible on leaderboard' : 'Hidden from leaderboard',
@@ -2850,80 +3508,38 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     showToast('Password updated!', type: 'success');
   }
 
-  Future<void> exportTasksCsv() async {
-    if (allTasks.isEmpty) {
-      showToast('No data to export', type: 'info');
+  Future<void> exportStudyReportPdf() async {
+    if (allTasks.isEmpty && archivedCompletedCount == 0) {
+      showToast('No tasks yet to include in your report.', type: 'info');
       return;
     }
-    const headers = [
-      'Title',
-      'Class',
-      'Deadline',
-      'Reminder',
-      'Status',
-      'Points Earned',
-      'Priority',
-      'Created Date',
-      'Completed Date',
-      'Notes',
-      'Subtasks',
-    ];
-
-    String csvEscape(dynamic val) {
-      final s = val?.toString() ?? '';
-      if (s.contains(',') || s.contains('"') || s.contains('\n')) {
-        return '"${s.replaceAll('"', '""')}"';
-      }
-      return s;
-    }
-
-    final buffer = StringBuffer('\uFEFF');
-    buffer.writeln(headers.map(csvEscape).join(','));
-
-    for (final t in allTasks) {
-      final subtasks = (t['subtasks'] as List?) ?? [];
-      final subtasksStr = subtasks
-          .map((s) => '${s['done'] == true ? '[x]' : '[ ]'} ${s['text'] ?? ''}')
-          .join(' | ');
-      final createdDt = t['createdAt'] != null
-          ? DateTime.tryParse(t['createdAt'].toString())?.toLocal()
-          : null;
-      final completedDt = t['completedAt'] != null
-          ? DateTime.tryParse(t['completedAt'].toString())?.toLocal()
-          : null;
-
-      final row = [
-        t['title'] ?? '',
-        t['className'] ?? 'No class',
-        t['deadline'] ?? 'No deadline',
-        t['reminderAt'] != null
-            ? formatReminderDisplay(t['reminderAt'])
-            : (t['deadlineTime'] ?? ''),
-        t['completed'] == true ? 'Completed' : 'Pending',
-        t['completed'] == true
-            ? (t['earnedPoints'] ?? 0)
-            : calculatePoints(t['deadline']?.toString()).points,
-        t['priority'] ?? 'medium',
-        createdDt != null ? DateFormat('y-MM-dd HH:mm').format(createdDt) : '',
-        completedDt != null ? DateFormat('y-MM-dd HH:mm').format(completedDt) : '',
-        (t['notes']?.toString() ?? '').replaceAll('\n', ' '),
-        subtasksStr,
-      ];
-      buffer.writeln(row.map(csvEscape).join(','));
-    }
-
-    final filename = 'study-planner-${getTodayStr()}.csv';
     try {
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/$filename');
-      await file.writeAsString(buffer.toString(), encoding: utf8);
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'text/csv')],
-        subject: 'Export Study Planner Tasks',
+      showToast('Generating PDF study report...', type: 'info');
+      final name = (user?.displayName?.trim().isNotEmpty == true)
+          ? user!.displayName!.trim()
+          : (userProfile['displayName']?.toString().trim() ?? 'Student');
+      final totalFocusAllTime =
+          math.max(totalFocusMinutesAccumulated, todayFocusMinutes);
+      final res = await PdfReportService.generateAndOpenReport(
+        studentName: name,
+        streamId: userProfile['stream']?.toString() ?? uniStreamId,
+        examDate: examDate ?? userProfile['examDate']?.toString(),
+        totalPoints: totalEarnedPoints,
+        currentStreak: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
+        totalFocusMinutes: totalFocusAllTime,
+        archivedCompletedCount: archivedCompletedCount,
+        archivedCompletedBySubject: archivedCompletedBySubject,
+        tasks: allTasks,
+        classes: allClasses,
       );
-      showToast('Exported to Excel (CSV)!', type: 'success');
+      showToast(
+        res.openedCleanly
+            ? 'Study Report PDF opened!'
+            : 'Study Report saved cleanly.',
+        type: 'success',
+      );
     } catch (err) {
-      showToast('Export error: $err', type: 'error');
+      showToast('PDF export error: $err', type: 'error');
     }
   }
 
@@ -2991,44 +3607,146 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-  Future<List<LeaderboardRow>> fetchLeaderboard() async {
-    final usersSnap = await _db.collection('users').get();
-    final leaderboardData = <LeaderboardRow>[];
-    for (final userDoc in usersSnap.docs) {
-      final userData = userDoc.data();
-      if (userData['showInLeaderboard'] != true) continue;
-      final statsSnap = await _db.collection('userStats').doc(userDoc.id).get();
-      if (!statsSnap.exists || statsSnap.data() == null) continue;
-      final statsData = statsSnap.data()!;
-      final unlockedList = ((statsData['unlockedAchievements'] as List?) ?? [])
-          .map((e) => e.toString())
-          .toList();
-      final validUnlocked = unlockedList.isNotEmpty
-          ? unlockedList
-          : recalcAchievementsFromStats(statsData);
-      String? latestBadgeId;
-      for (int i = validUnlocked.length - 1; i >= 0; i--) {
-        final cand = validUnlocked[i];
-        if (achievements.any((a) => a.id == cand)) {
-          latestBadgeId = cand;
-          break;
+  LeaderboardRow _buildLeaderboardRow({
+    required String uid,
+    required Map<String, dynamic> statsData,
+    Map<String, dynamic>? userData,
+  }) {
+    final unlockedList = ((statsData['unlockedAchievements'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList();
+    final validUnlocked = unlockedList.isNotEmpty
+        ? unlockedList
+        : recalcAchievementsFromStats(statsData);
+    String? latestBadgeId;
+    for (int i = validUnlocked.length - 1; i >= 0; i--) {
+      final cand = validUnlocked[i];
+      if (achievements.any((a) => a.id == cand)) {
+        latestBadgeId = cand;
+        break;
+      }
+    }
+    return LeaderboardRow(
+      uid: uid,
+      nickname: statsData['nickname']?.toString() ??
+          userData?['nickname']?.toString() ??
+          'Anonymous',
+      avatar: statsData['avatar']?.toString() ??
+          userData?['avatar']?.toString() ??
+          defaultAvatar,
+      avatarType: statsData['avatarType']?.toString() ??
+          userData?['avatarType']?.toString() ??
+          'auto',
+      points: (statsData['totalPoints'] as num?)?.toInt() ?? 0,
+      completedTasks: (statsData['completedTasks'] as num?)?.toInt() ?? 0,
+      bestStreak: (statsData['bestStreak'] as num?)?.toInt() ?? 0,
+      latestBadgeId: latestBadgeId,
+    );
+  }
+
+  Future<List<LeaderboardRow>> fetchLeaderboard({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh &&
+        cachedLeaderboardRows.isNotEmpty &&
+        !shouldRefreshLeaderboard) {
+      return cachedLeaderboardRows;
+    }
+    if (isOffline && cachedLeaderboardRows.isNotEmpty) {
+      return cachedLeaderboardRows;
+    }
+
+    try {
+      final currentUid = _auth.currentUser?.uid;
+      final topStatsSnap = await _db
+          .collection('userStats')
+          .orderBy('totalPoints', descending: true)
+          .limit(50)
+          .get();
+
+      final uidsNeedingUserDoc = <String>[];
+      for (final doc in topStatsSnap.docs) {
+        final data = doc.data();
+        if (data['showInLeaderboard'] == null || data['nickname'] == null) {
+          uidsNeedingUserDoc.add(doc.id);
         }
       }
-      leaderboardData.add(
-        LeaderboardRow(
-          uid: userDoc.id,
-          nickname: userData['nickname']?.toString() ?? 'Anonymous',
-          avatar: userData['avatar']?.toString() ?? defaultAvatar,
-          avatarType: userData['avatarType']?.toString() ?? 'auto',
-          points: (statsData['totalPoints'] as num?)?.toInt() ?? 0,
-          completedTasks: (statsData['completedTasks'] as num?)?.toInt() ?? 0,
-          bestStreak: (statsData['bestStreak'] as num?)?.toInt() ?? 0,
-          latestBadgeId: latestBadgeId,
-        ),
-      );
+
+      final userDocsById = <String, Map<String, dynamic>>{};
+      if (uidsNeedingUserDoc.isNotEmpty) {
+        final chunkFutures = <Future<QuerySnapshot<Map<String, dynamic>>>>[];
+        for (int i = 0; i < uidsNeedingUserDoc.length; i += 10) {
+          final end = math.min(i + 10, uidsNeedingUserDoc.length);
+          final chunk = uidsNeedingUserDoc.sublist(i, end);
+          chunkFutures.add(
+            _db
+                .collection('users')
+                .where(FieldPath.documentId, whereIn: chunk)
+                .get(),
+          );
+        }
+        final chunkSnaps = await Future.wait(chunkFutures);
+        for (final snap in chunkSnaps) {
+          for (final uDoc in snap.docs) {
+            userDocsById[uDoc.id] = uDoc.data();
+          }
+        }
+      }
+
+      final leaderboardData = <LeaderboardRow>[];
+      for (final statsDoc in topStatsSnap.docs) {
+        final statsData = statsDoc.data();
+        final uData = userDocsById[statsDoc.id];
+        final isVisible =
+            (statsData['showInLeaderboard'] ?? uData?['showInLeaderboard']) ==
+                true;
+        if (!isVisible) continue;
+        leaderboardData.add(
+          _buildLeaderboardRow(
+            uid: statsDoc.id,
+            statsData: statsData,
+            userData: uData,
+          ),
+        );
+      }
+
+      if (currentUid != null &&
+          userProfile['showInLeaderboard'] == true &&
+          !leaderboardData.any((r) => r.uid == currentUid)) {
+        Map<String, dynamic> ownStats = Map<String, dynamic>.from(userStats);
+        if (ownStats.isEmpty) {
+          final ownSnap =
+              await _db.collection('userStats').doc(currentUid).get();
+          if (ownSnap.exists && ownSnap.data() != null) {
+            ownStats = ownSnap.data()!;
+          }
+        }
+        if (ownStats.isNotEmpty) {
+          leaderboardData.add(
+            _buildLeaderboardRow(
+              uid: currentUid,
+              statsData: ownStats,
+              userData: userProfile,
+            ),
+          );
+        }
+      }
+
+      leaderboardData.sort((a, b) => b.points.compareTo(a.points));
+      cachedLeaderboardRows = leaderboardData;
+      _leaderboardLastFetchedAt = DateTime.now();
+      await _saveJsonPref(StorageKeys.leaderboardCache, {
+        'fetchedAtMs': _leaderboardLastFetchedAt!.millisecondsSinceEpoch,
+        'rows': leaderboardData.map((r) => r.toJson()).toList(),
+      });
+      if (!_isDisposed) notifyListeners();
+      return leaderboardData;
+    } catch (_) {
+      if (cachedLeaderboardRows.isNotEmpty) {
+        return cachedLeaderboardRows;
+      }
+      rethrow;
     }
-    leaderboardData.sort((a, b) => b.points.compareTo(a.points));
-    return leaderboardData.take(100).toList();
   }
 
   Future<void> verifyDeletePassword(String password) async {
@@ -3221,6 +3939,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
           'sessions': todayFocusSessions,
           'minutes': todayFocusMinutes,
         });
+        await _recordFocusCompletionStats(addedMinutes: pendingMinutes);
       }
 
       final pendingAction = native['pendingFlutterAction']?.toString() ?? '';
@@ -3303,12 +4022,22 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         final compMode = native['completedMode']?.toString() ?? 'focus';
         final compLabel =
             native['completedModeLabel']?.toString() ?? 'Focus Session';
+        final compDurationSec =
+            (native['completedDurationSeconds'] as num?)?.toInt() ?? 0;
+        final compMins = compDurationSec > 0
+            ? (compDurationSec / 60).round().clamp(1, 180)
+            : focusCustomFocusMins;
         final nextLbl = native['nextModeLabel']?.toString() ?? focusModeLabel;
         focusCompletionAlert = FocusCompletionAlert(
           title: compMode == 'focus'
-              ? 'Focus Complete — Ready for $nextLbl'
-              : 'Break Over — Ready to Focus',
+              ? 'Focus Session Complete!'
+              : 'Break Time Over!',
           message: '$compLabel finished.',
+          completedMode: compMode,
+          completedMinutes: compMins,
+          todaySessions: todayFocusSessions > 0 ? todayFocusSessions : 1,
+          nextMode: focusMode,
+          nextMinutes: focusDurationMinutes,
           nextModeLabel: nextLbl,
           taskTitle: native['completedTaskTitle']?.toString(),
         );
@@ -3444,12 +4173,65 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void dismissFocusCompletionAlert() {
-    if (focusCompletionAlert == null) return;
+    if (focusCompletionAlert == null && _focusAudioPlayer == null) return;
     focusCompletionAlert = null;
+    try {
+      _focusAudioPlayer?.stop();
+    } catch (_) {}
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       unawaited(_pomodoroChannel.invokeMethod('dismissAlarm').catchError((_) => null));
     }
     notifyListeners();
+  }
+
+  void startShortBreakFromAlarm() {
+    dismissFocusCompletionAlert();
+    setFocusMode('short');
+    if (!focusRunning) {
+      toggleFocusRunning();
+    }
+  }
+
+  void startNextPhaseFromAlarm() {
+    dismissFocusCompletionAlert();
+    if (!focusRunning) {
+      toggleFocusRunning();
+    }
+  }
+
+  Future<void> _recordFocusCompletionStats({required int addedMinutes}) async {
+    if (addedMinutes <= 0) return;
+    totalFocusMinutesAccumulated += addedMinutes;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    lastStudyActivityAt = nowIso;
+    userStats = {
+      ...userStats,
+      'totalFocusMinutes': totalFocusMinutesAccumulated,
+      'todayFocusSessions': todayFocusSessions,
+      'todayFocusMinutes': todayFocusMinutes,
+      'lastStudyActivityAt': nowIso,
+    };
+    await _saveJsonPref(StorageKeys.statsCache, userStats);
+
+    final current = _auth.currentUser;
+    if (current != null && !isOffline) {
+      unawaited(
+        _db
+            .collection('userStats')
+            .doc(current.uid)
+            .set(
+              {
+                'totalFocusMinutes': FieldValue.increment(addedMinutes),
+                'todayFocusSessions': todayFocusSessions,
+                'todayFocusMinutes': todayFocusMinutes,
+                'lastStudyActivityAt': nowIso,
+                'updatedAt': nowIso,
+              },
+              SetOptions(merge: true),
+            )
+            .catchError((_) {}),
+      );
+    }
   }
 
   Future<void> _completeFocusSession() async {
@@ -3480,6 +4262,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         'sessions': todayFocusSessions,
         'minutes': todayFocusMinutes,
       });
+      await _recordFocusCompletionStats(addedMinutes: completedMins);
     }
 
     try {
@@ -3522,17 +4305,20 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     await _persistPomodoroSession(targetEndEpochMs: 0);
 
     final alertTitle = completedMode == 'focus'
-        ? (focusMode == 'long'
-            ? 'Focus Complete — Take a $focusCustomLongMins-Min Long Break'
-            : 'Focus Complete — Take a $focusCustomShortMins-Min Break')
-        : 'Break Over — Ready to Focus';
+        ? 'Focus Session Complete!'
+        : 'Break Time Over!';
     final alertMsg = taskTitle.isNotEmpty
-        ? '$completedLabel finished ($taskTitle).'
-        : '$completedLabel finished. ${focusMode == 'focus' ? 'Start your next focus sprint when ready.' : 'Step back, hydrate, and recharge.'}';
+        ? '$completedLabel finished while studying "$taskTitle".'
+        : '$completedLabel finished. ${focusMode == 'focus' ? 'Start your next focus sprint when ready.' : 'Take a breather, hydrate, and recharge.'}';
 
     focusCompletionAlert = FocusCompletionAlert(
       title: alertTitle,
       message: alertMsg,
+      completedMode: completedMode,
+      completedMinutes: completedMins,
+      todaySessions: todayFocusSessions > 0 ? todayFocusSessions : 1,
+      nextMode: focusMode,
+      nextMinutes: focusDurationMinutes,
       nextModeLabel: focusModeLabel,
       taskTitle: taskTitle.isNotEmpty ? taskTitle : null,
     );
@@ -3664,7 +4450,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.2.7',
+      'appVersion': '2.2.8',
       'updatedAt': nowIso,
     };
 

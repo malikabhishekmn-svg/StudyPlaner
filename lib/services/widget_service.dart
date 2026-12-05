@@ -137,20 +137,16 @@ class WidgetService {
     int currentStreak = 0,
     String? lastStudyActivityAt,
     int? treeHealth,
+    String taskSortOrder = 'deadline',
+    int archivedCompletedCount = 0,
   }) {
     final todayStr = getTodayStr();
     final dateLabel = DateFormat('EEE, MMM d').format(DateTime.now());
 
     final pending = allTasks.where((t) => t['completed'] != true).toList();
-    final dueTodayOrOverdue = pending
-        .where((t) =>
-            t['deadline'] is String &&
-            (t['deadline'] as String).isNotEmpty &&
-            (t['deadline'] as String).compareTo(todayStr) <= 0)
-        .toList();
-    final sourceList = dueTodayOrOverdue.isNotEmpty ? dueTodayOrOverdue : pending;
+    sortPendingTasks(pending, taskSortOrder);
 
-    final mappedTasks = sourceList.take(8).map((t) {
+    final mappedTasks = pending.take(25).map((t) {
       final deadline = t['deadline']?.toString() ?? '';
       final reminderAt = t['reminderAt']?.toString();
       final deadlineTime = t['deadlineTime']?.toString();
@@ -190,12 +186,13 @@ class WidgetService {
         parsedExamDate != null ? getDateStrFromDate(parsedExamDate) : '';
     calendar['examDateStr'] = examDateStr;
 
-    final completedCount = math.max(0, allTasks.length - pending.length);
+    final completedCount =
+        math.max(0, allTasks.length - pending.length) + archivedCompletedCount;
 
     return {
       'tasks': mappedTasks,
       'dateLabel': dateLabel,
-      'totalCount': allTasks.length,
+      'totalCount': allTasks.length + archivedCompletedCount,
       'completedCount': completedCount,
       'pendingCount': pending.length,
       'taskDates': calendar['taskDates'],
@@ -230,7 +227,26 @@ class WidgetService {
     String? widgetAccent,
     String? widgetStyle,
     String? appThemeMode,
+    String? taskSortOrder,
+    int archivedCompletedCount = 0,
   }) async {
+    SharedPreferences? prefs;
+    String resolvedSortOrder = taskSortOrder ?? 'deadline';
+    String resolvedThemeMode = appThemeMode == 'light' ? 'light' : 'dark';
+    try {
+      prefs = await SharedPreferences.getInstance();
+      if (taskSortOrder == null) {
+        final savedSort = prefs.getString('task_sort_order');
+        if (savedSort != null && savedSort.isNotEmpty) {
+          resolvedSortOrder = savedSort;
+        }
+      }
+      if (appThemeMode == null) {
+        resolvedThemeMode =
+            prefs.getString('studyPlannerThemeMode') == 'light' ? 'light' : 'dark';
+      }
+    } catch (_) {}
+
     final payload = buildWidgetPayload(
       allTasks,
       examDate: examDate,
@@ -238,10 +254,12 @@ class WidgetService {
       currentStreak: currentStreak,
       lastStudyActivityAt: lastStudyActivityAt,
       treeHealth: treeHealth,
+      taskSortOrder: resolvedSortOrder,
+      archivedCompletedCount: archivedCompletedCount,
     );
 
     Map<String, dynamic> appearance = {
-      'theme': widgetTheme ?? (appThemeMode == 'light' ? 'light' : 'amoled'),
+      'theme': widgetTheme ?? (resolvedThemeMode == 'light' ? 'light' : 'amoled'),
       'opacity': widgetOpacity ?? 96,
       'accent': widgetAccent ?? 'blue',
       'style': widgetStyle ?? 'modern',
@@ -253,18 +271,13 @@ class WidgetService {
     final examDay = (countdownMap['examDay'] as num?)?.toInt() ?? 0;
     final examDateIsoOnly = countdownMap['examDateIso']?.toString() ?? '';
 
-    String resolvedThemeMode = appThemeMode == 'light' ? 'light' : 'dark';
     try {
-      final prefs = await SharedPreferences.getInstance();
+      prefs ??= await SharedPreferences.getInstance();
       await prefs.setString(widgetTasksSnapshotKey, jsonEncode(payload));
       await prefs.setInt('exam_year', examYear);
       await prefs.setInt('exam_month', examMonth);
       await prefs.setInt('exam_day', examDay);
       await prefs.setString('exam_date_iso', examDateIsoOnly);
-      if (appThemeMode == null) {
-        resolvedThemeMode =
-            prefs.getString('studyPlannerThemeMode') == 'light' ? 'light' : 'dark';
-      }
       if (widgetTheme == null || widgetOpacity == null || widgetAccent == null || widgetStyle == null) {
         final rawApp = prefs.getString(widgetAppearanceKey);
         if (rawApp != null && rawApp.isNotEmpty) {
@@ -284,6 +297,10 @@ class WidgetService {
     try {
       final countdownMap = Map<String, dynamic>.from(payload['countdown'] as Map);
       await Future.wait([
+        HomeWidget.saveWidgetData<String>(
+          'task_sort_order',
+          resolvedSortOrder,
+        ),
         HomeWidget.saveWidgetData<int>(
           'widget_total_tasks_count',
           (payload['totalCount'] as num).toInt(),

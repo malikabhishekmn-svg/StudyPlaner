@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,6 +29,7 @@ import 'widgets/app_update_modal.dart';
 import 'widgets/avatar_view.dart';
 import 'widgets/coach_marks_overlay.dart';
 import 'widgets/confirm_modal.dart';
+import 'widgets/focus_alarm_overlay.dart';
 import 'widgets/news_modals.dart';
 import 'widgets/toast_banner.dart';
 import 'widgets/tutorial_welcome_modal.dart';
@@ -37,6 +39,10 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
+  );
+  FirebaseFirestore.instance.settings = const Settings(
+    persistenceEnabled: true,
+    cacheSizeBytes: 50 * 1024 * 1024,
   );
   await NotificationService.ensureNotificationSetup();
   runApp(
@@ -318,23 +324,33 @@ class _MainShellState extends State<_MainShell> {
     } catch (_) {}
   }
 
-  Widget _wrapTabContent(Widget child) {
-    return _KeepAliveTabPage(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const UpdateBanner(),
-                child,
-              ],
-            ),
+  Widget _wrapTabContent(
+    Widget child, {
+    Future<void> Function()? onRefresh,
+  }) {
+    final scroll = SingleChildScrollView(
+      physics: onRefresh != null ? const AlwaysScrollableScrollPhysics() : null,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const UpdateBanner(),
+              child,
+            ],
           ),
         ),
       ),
+    );
+    return _KeepAliveTabPage(
+      child: onRefresh != null
+          ? RefreshIndicator(
+              onRefresh: onRefresh,
+              child: scroll,
+            )
+          : scroll,
     );
   }
 
@@ -449,7 +465,10 @@ class _MainShellState extends State<_MainShell> {
           _wrapTabContent(const FocusScreen()),
           _wrapTabContent(const CalendarScreen()),
           _wrapTabContent(const StatsScreen()),
-          _wrapTabContent(const LeaderboardScreen()),
+          _wrapTabContent(
+            const LeaderboardScreen(),
+            onRefresh: () => app.fetchLeaderboard(forceRefresh: true),
+          ),
         ],
       );
     }
@@ -462,6 +481,10 @@ class _MainShellState extends State<_MainShell> {
         if (didPop) return;
         if (_scaffoldKey.currentState?.isDrawerOpen == true) {
           Navigator.of(context).pop();
+          return;
+        }
+        if (app.focusCompletionAlert != null) {
+          app.dismissFocusCompletionAlert();
           return;
         }
         if (app.confirmState != null) {
@@ -784,79 +807,6 @@ class _MainShellState extends State<_MainShell> {
               ),
             ),
 
-            if (app.focusCompletionAlert != null &&
-                (app.showProfile || app.activeTab != 'focus'))
-              Container(
-                margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: colors.greenBg,
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  border: Border.all(color: colors.greenBorder),
-                ),
-                child: Row(
-                  children: [
-                    Icon(LucideIcons.bellRing,
-                        size: 16, color: colors.greenSoft),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            app.focusCompletionAlert!.title,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                          Text(
-                            app.focusCompletionAlert!.message,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () {
-                        app.setShowProfile(false);
-                        app.setActiveTab('focus');
-                      },
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: Text(
-                        'Open',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: colors.greenSoft,
-                        ),
-                      ),
-                    ),
-                    InkWell(
-                      onTap: app.dismissFocusCompletionAlert,
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          LucideIcons.x,
-                          size: 15,
-                          color: colors.textMuted,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
             // CONTENT
             Expanded(
               child: app.showProfile
@@ -909,6 +859,15 @@ class _MainShellState extends State<_MainShell> {
                 icon: LucideIcons.menu,
               ),
             ],
+          ),
+        if (app.focusCompletionAlert != null)
+          FocusAlarmOverlay(
+            alert: app.focusCompletionAlert!,
+            shortBreakMinutes: app.focusCustomShortMins,
+            onStopAlarm: app.dismissFocusCompletionAlert,
+            onStartBreak: app.focusCompletionAlert!.completedMode == 'focus'
+                ? app.startShortBreakFromAlarm
+                : app.startNextPhaseFromAlarm,
           ),
       ],
       ),

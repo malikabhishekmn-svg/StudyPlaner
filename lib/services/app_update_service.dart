@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
@@ -6,6 +7,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/helpers.dart';
 
 class AppUpdateInfo {
@@ -27,6 +29,10 @@ class AppUpdateInfo {
 class AppUpdateService {
   static const String kGitHubLatestReleaseUrl =
       'https://api.github.com/repos/malikabhishekmn-svg/StudyPlaner/releases/latest';
+  static const String kLastUpdateCheckKey = 'last_update_check_timestamp';
+  static const String kCachedGitHubReleaseKey = 'cached_github_latest_release';
+  static const Duration kGitHubCheckCooldown = Duration(hours: 6);
+  static Future<AppUpdateInfo?>? _inFlightGitHubFetch;
 
   static final Dio _dio = Dio(
     BaseOptions(
@@ -39,6 +45,47 @@ class AppUpdateService {
     ),
   );
 
+  static AppUpdateInfo? _readCachedRelease(SharedPreferences prefs) {
+    try {
+      final raw = prefs.getString(kCachedGitHubReleaseKey);
+      if (raw == null || raw.isEmpty) return null;
+      final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      final ver = _normalizeVersion(map['latestVersion']?.toString() ?? '');
+      if (ver.isEmpty) return null;
+      return AppUpdateInfo(
+        latestVersion: ver,
+        downloadUrl: map['downloadUrl']?.toString() ?? '',
+        releaseNotes: map['releaseNotes']?.toString() ?? '',
+        forceUpdate: map['forceUpdate'] == true,
+        source: map['source']?.toString() ?? 'github',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _saveCachedRelease(
+    SharedPreferences prefs,
+    AppUpdateInfo? info,
+  ) async {
+    try {
+      if (info == null || info.latestVersion.isEmpty) {
+        await prefs.remove(kCachedGitHubReleaseKey);
+        return;
+      }
+      await prefs.setString(
+        kCachedGitHubReleaseKey,
+        jsonEncode({
+          'latestVersion': info.latestVersion,
+          'downloadUrl': info.downloadUrl,
+          'releaseNotes': info.releaseNotes,
+          'forceUpdate': info.forceUpdate,
+          'source': info.source,
+        }),
+      );
+    } catch (_) {}
+  }
+
   static String _normalizeVersion(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
@@ -50,7 +97,7 @@ class AppUpdateService {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) return _normalizeVersion(info.version);
     } catch (_) {}
-    return '2.2.7';
+    return '2.2.8';
   }
 
   static Future<bool> _deviceSupportsArm64() async {
@@ -70,13 +117,57 @@ class AppUpdateService {
     return platformVer.contains('arm64') || platformVer.contains('aarch64');
   }
 
-  static Future<AppUpdateInfo?> fetchGitHubLatestRelease() async {
+  static Future<AppUpdateInfo?> fetchGitHubLatestRelease({
+    bool forceRefresh = false,
+  }) async {
+    final pending = _inFlightGitHubFetch;
+    if (pending != null) return pending;
+
+    final future = _fetchGitHubLatestReleaseInternal(
+      forceRefresh: forceRefresh,
+    );
+    _inFlightGitHubFetch = future;
     try {
-      final resp = await _dio.get<Map<String, dynamic>>(kGitHubLatestReleaseUrl);
+      return await future;
+    } finally {
+      if (identical(_inFlightGitHubFetch, future)) {
+        _inFlightGitHubFetch = null;
+      }
+    }
+  }
+
+  static Future<AppUpdateInfo?> _fetchGitHubLatestReleaseInternal({
+    required bool forceRefresh,
+  }) async {
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      if (!forceRefresh) {
+        final lastCheckMs = prefs.getInt(kLastUpdateCheckKey) ?? 0;
+        final elapsedMs = DateTime.now().millisecondsSinceEpoch - lastCheckMs;
+        if (lastCheckMs > 0 &&
+            elapsedMs >= 0 &&
+            elapsedMs < kGitHubCheckCooldown.inMilliseconds) {
+          return _readCachedRelease(prefs);
+        }
+      }
+    } catch (_) {}
+
+    try {
+      if (prefs != null) {
+        await prefs.setInt(
+          kLastUpdateCheckKey,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      }
+
+      final resp =
+          await _dio.get<Map<String, dynamic>>(kGitHubLatestReleaseUrl);
       final data = resp.data;
       if (data == null) return null;
 
-      final tagRaw = data['tag_name']?.toString() ?? data['name']?.toString() ?? '';
+      final tagRaw =
+          data['tag_name']?.toString() ?? data['name']?.toString() ?? '';
       final version = _normalizeVersion(tagRaw);
       if (version.isEmpty) return null;
 
@@ -94,7 +185,8 @@ class AppUpdateService {
             anyApkUrl ??= url;
             if (name.contains('-arm64.apk') || name.contains('arm64-v8a')) {
               arm64Url ??= url;
-            } else if (name.contains('-arm32.apk') || name.contains('armeabi-v7a')) {
+            } else if (name.contains('-arm32.apk') ||
+                name.contains('armeabi-v7a')) {
               arm32Url ??= url;
             } else if (!name.contains('arm') && !name.contains('x86')) {
               universalUrl ??= url;
@@ -111,23 +203,30 @@ class AppUpdateService {
         apkUrl = data['html_url']?.toString() ?? '';
       }
 
-      return AppUpdateInfo(
+      final parsed = AppUpdateInfo(
         latestVersion: version,
         downloadUrl: apkUrl,
         releaseNotes: data['body']?.toString().trim() ?? '',
         forceUpdate: false,
         source: 'github',
       );
+      if (prefs != null) {
+        await _saveCachedRelease(prefs, parsed);
+      }
+      return parsed;
     } catch (_) {
-      return null;
+      return prefs != null ? _readCachedRelease(prefs) : null;
     }
   }
 
   static Future<AppUpdateInfo?> checkForUpdate({
     AppUpdateInfo? firestoreCandidate,
+    bool forceRefresh = false,
   }) async {
     final installed = await getInstalledVersion();
-    final githubCandidate = await fetchGitHubLatestRelease();
+    final githubCandidate = await fetchGitHubLatestRelease(
+      forceRefresh: forceRefresh,
+    );
 
     AppUpdateInfo? best;
     if (firestoreCandidate != null &&

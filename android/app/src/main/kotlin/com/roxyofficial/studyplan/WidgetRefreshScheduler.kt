@@ -114,6 +114,10 @@ object WidgetRefreshScheduler {
             // Direct immediate update from HomeWidgetPreferences
             provider.onUpdate(appCtx, mgr, ids, prefs)
 
+            if (cls == TasksWidgetProvider::class.java) {
+                mgr.notifyAppWidgetViewDataChanged(ids, R.id.widget_tasks_list)
+            }
+
             // Explicit ACTION_APPWIDGET_UPDATE broadcast so MIUI / Android launchers invalidate cache
             val updateIntent = Intent(appCtx, cls).apply {
                 action = AppWidgetManager.ACTION_APPWIDGET_UPDATE

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:provider/provider.dart';
@@ -7,9 +6,10 @@ import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../services/notification_service.dart';
 import '../utils/helpers.dart';
-import '../utils/uni_selector_data.dart';
+import '../utils/study_tree.dart';
 import '../utils/z_score_calculator.dart';
 import '../widgets/al_profile_editor_modal.dart';
+import '../widgets/app_update_modal.dart';
 import '../widgets/avatar_view.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/graphical_badge.dart';
@@ -42,13 +42,299 @@ class ProfileScreen extends StatelessWidget {
   void _handleLogoutPress(AppProvider app) {
     app.showConfirm(
       ConfirmOptions(
-        title: 'Logout?',
-        message: 'Are you sure you want to sign out?',
+        title: 'Sign Out?',
+        message: 'Are you sure you want to sign out of StudyPlaner?',
         icon: 'logout',
-        confirmText: 'Logout',
+        confirmText: 'Sign Out',
         danger: true,
         onConfirm: app.logout,
       ),
+    );
+  }
+
+  Future<void> _handleCheckUpdates(BuildContext context, AppProvider app) async {
+    app.showToast('Checking for updates...', type: 'info');
+    final latest = await app.checkForUpdatesManually();
+    if (!context.mounted) return;
+    if (latest != null) {
+      await AppUpdateModal.show(
+        context,
+        info: latest,
+        installedVersion: app.installedAppVersion,
+      );
+    } else {
+      app.showToast(
+        'You are on the latest version (v${app.installedAppVersion}).',
+        type: 'success',
+      );
+    }
+  }
+
+  void _showAboutDialog(BuildContext context, AppProvider app) {
+    final colors = app.colors;
+    showDialog<void>(
+      context: context,
+      barrierColor: const Color.fromRGBO(2, 6, 23, 0.72),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(20),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 380),
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: colors.bgCard,
+            borderRadius: BorderRadius.circular(AppRadius.xl),
+            border: Border.all(color: colors.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  color: colors.blueBg,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: colors.blueBorder),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  LucideIcons.bookOpenCheck,
+                  size: 26,
+                  color: colors.blue,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'StudyPlaner',
+                style: TextStyle(
+                  color: colors.textPrimary,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: colors.blueBg,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  border: Border.all(color: colors.blueBorder),
+                ),
+                child: Text(
+                  'v${app.installedAppVersion}',
+                  style: TextStyle(
+                    color: colors.blueSoft,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Built for Sri Lankan G.C.E. A/L students — combining smart task planning, Focus sprints, Z-Score & UniSelector tools, and live Android home widgets.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: colors.textSecondary,
+                  fontSize: 13,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                    backgroundColor: colors.blue,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                  ),
+                  child: const Text(
+                    'Close',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showAppSettingsSheet(BuildContext context, AppProvider app) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: const Color.fromRGBO(2, 6, 23, 0.72),
+      builder: (sheetCtx) {
+        return Consumer<AppProvider>(
+          builder: (ctx, liveApp, _) {
+            final colors = liveApp.colors;
+            final isDark = liveApp.themeMode == 'dark';
+            return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+              ),
+              decoration: BoxDecoration(
+                color: colors.bgCard,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(24)),
+                border: Border.all(color: colors.border),
+              ),
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 14),
+                          decoration: BoxDecoration(
+                            color: colors.border,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'App Settings',
+                              style: TextStyle(
+                                color: colors.textPrimary,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () => Navigator.of(sheetCtx).pop(),
+                            borderRadius: BorderRadius.circular(16),
+                            child: Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: colors.bgInput,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: colors.border),
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(
+                                LucideIcons.x,
+                                size: 15,
+                                color: colors.textMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      _ToggleMenuRow(
+                        icon: isDark
+                            ? MdiIcons.weatherNight
+                            : MdiIcons.whiteBalanceSunny,
+                        title: 'App Theme',
+                        desc: isDark
+                            ? 'AMOLED Dark Mode enabled'
+                            : 'Clean Light Mode enabled',
+                        pillText: isDark ? 'DARK' : 'LIGHT',
+                        pillBg: colors.blueBg,
+                        pillBorder: colors.blueBorder,
+                        pillColor: colors.blue,
+                        onTap: liveApp.toggleThemeMode,
+                        colors: colors,
+                      ),
+                      _ActionMenuRow(
+                        icon: MdiIcons.musicNoteOutline,
+                        title: 'Notification Tone',
+                        desc: NotificationService.getToneMeta(
+                                liveApp.notificationTone)
+                            .label,
+                        trailingIcon: LucideIcons.chevronRight,
+                        trailingColor: colors.blue,
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          NotificationToneModal.show(context);
+                        },
+                        colors: colors,
+                      ),
+                      _ActionMenuRow(
+                        icon: LucideIcons.bellRing,
+                        title: 'Test Notification',
+                        desc: 'Verify heads-up alert & sound',
+                        trailingIcon: LucideIcons.chevronRight,
+                        trailingColor: colors.green,
+                        onTap: () => liveApp.sendTestReminderNotification(),
+                        colors: colors,
+                      ),
+                      _ActionMenuRow(
+                        icon: MdiIcons.cloudSyncOutline,
+                        title: 'Offline Sync Queue',
+                        desc: liveApp.isSyncing
+                            ? 'Syncing changes...'
+                            : liveApp.pendingSyncCount > 0
+                                ? '${liveApp.pendingSyncCount} pending change(s)'
+                                : 'All changes synced with cloud',
+                        trailingIcon: LucideIcons.refreshCw,
+                        trailingColor: colors.blue,
+                        onTap: liveApp.syncOfflineQueue,
+                        colors: colors,
+                      ),
+                      _ActionMenuRow(
+                        icon: MdiIcons.filePdfBox,
+                        title: 'Export Study Report (PDF)',
+                        desc: 'Generate A4 progress report & open PDF',
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          liveApp.exportStudyReportPdf();
+                        },
+                        colors: colors,
+                      ),
+                      _ActionMenuRow(
+                        icon: LucideIcons.key,
+                        title: 'Change Password',
+                        desc: 'Update your account password',
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          ChangePasswordModal.show(context);
+                        },
+                        colors: colors,
+                      ),
+                      _ActionMenuRow(
+                        icon: LucideIcons.userX,
+                        title: 'Delete Account',
+                        desc: 'Permanently delete account and data',
+                        iconBg: colors.redBg,
+                        iconColor: colors.red,
+                        trailingColor: colors.red,
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          _handleDeletePress(context, liveApp);
+                        },
+                        colors: colors,
+                        last: true,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -59,15 +345,19 @@ class ProfileScreen extends StatelessWidget {
 
     final displayName = app.user?.displayName ?? 'Student';
     final email = app.user?.email ?? 'No email';
-    final creationTime = app.user?.metadata.creationTime;
-    final createdTime = creationTime != null
-        ? DateFormat('MMM d, y').format(creationTime.toLocal())
-        : '—';
+    final schoolBio = app.userProfile['school']?.toString().trim() ?? '';
+    final streamLabel =
+        resolveALStream(app.userProfile['stream']?.toString() ?? app.uniStreamId)
+            .label;
+    final examDateStr = app.examDate ?? app.userProfile['examDate']?.toString();
+    final countdownSummary = examDateStr != null && examDateStr.isNotEmpty
+        ? formatExamCountdown(examDateStr, app.examDisplayMode).primaryText
+        : 'Exam date not set';
 
-    final totalTasks = app.allTasks.length;
-    final completedTasks =
-        app.allTasks.where((t) => t['completed'] == true).length;
-    final pendingTasks = totalTasks - completedTasks;
+    final totalTasks = app.totalTasksIncludingArchivedCount;
+    final completedTasks = app.totalCompletedTasksCount;
+    final pendingTasks =
+        app.allTasks.where((t) => t['completed'] != true).length;
 
     final levelInfo = getLevelInfo(app.totalEarnedPoints);
     final currentLevel = levelInfo.currentLevel;
@@ -76,11 +366,8 @@ class ProfileScreen extends StatelessWidget {
         nextLevel != null ? nextLevel.minPoints - currentLevel.minPoints : 1;
     final progressVal =
         nextLevel != null ? app.totalEarnedPoints - currentLevel.minPoints : 1;
-    final progressPct = nextLevel != null
-        ? (progressVal / progressRange).clamp(0.0, 1.0)
-        : 1.0;
-
-    final isDark = app.themeMode == 'dark';
+    final progressPct =
+        nextLevel != null ? (progressVal / progressRange).clamp(0.0, 1.0) : 1.0;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: 28),
@@ -93,9 +380,9 @@ class ProfileScreen extends StatelessWidget {
               onTap: onBack,
               borderRadius: BorderRadius.circular(AppRadius.md),
               child: Container(
-                constraints: const BoxConstraints(minHeight: 44),
+                constraints: const BoxConstraints(minHeight: 42),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                 decoration: BoxDecoration(
                   color: colors.bgCard,
                   borderRadius: BorderRadius.circular(AppRadius.md),
@@ -107,7 +394,7 @@ class ProfileScreen extends StatelessWidget {
                     Icon(LucideIcons.arrowLeft, size: 14, color: colors.blue),
                     const SizedBox(width: 8),
                     Text(
-                      'Back to Tasks',
+                      'Back to Dashboard',
                       style: TextStyle(
                         color: colors.blue,
                         fontSize: 13,
@@ -121,7 +408,7 @@ class ProfileScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
 
-          // POINTS & LEVEL PROGRESS
+          // POINTS & LEVEL CARD
           GlassCard(
             variant: 'gold',
             padding: const EdgeInsets.all(18),
@@ -155,7 +442,7 @@ class ProfileScreen extends StatelessWidget {
                           '${app.totalEarnedPoints}',
                           style: TextStyle(
                             color: colors.gold,
-                            fontSize: 40,
+                            fontSize: 38,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
@@ -214,7 +501,7 @@ class ProfileScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Container(
-                  height: 10,
+                  height: 9,
                   decoration: BoxDecoration(
                     color: colors.bgCard,
                     borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -237,14 +524,14 @@ class ProfileScreen extends StatelessWidget {
             ),
           ),
 
-          // AVATAR & SUMMARY
+          // PROFILE SUMMARY HEADER CARD
           GlassCard(
             padding: const EdgeInsets.all(18),
             margin: const EdgeInsets.only(bottom: 12),
             child: Column(
               children: [
                 InkWell(
-                  onTap: () => EmojiPickerModal.show(context),
+                  onTap: () => ALProfileEditorModal.show(context),
                   borderRadius: BorderRadius.circular(48),
                   child: Stack(
                     clipBehavior: Clip.none,
@@ -253,22 +540,22 @@ class ProfileScreen extends StatelessWidget {
                         avatar: app.userProfile['avatar']?.toString(),
                         avatarType:
                             app.userProfile['avatarType']?.toString() ?? 'auto',
-                        size: 96,
+                        size: 86,
                       ),
                       Positioned(
                         bottom: 0,
                         right: 0,
                         child: Container(
-                          width: 30,
-                          height: 30,
+                          width: 28,
+                          height: 28,
                           decoration: BoxDecoration(
                             color: colors.blue,
                             shape: BoxShape.circle,
                             border: Border.all(color: colors.bgCard, width: 2),
                           ),
                           alignment: Alignment.center,
-                          child: const Icon(LucideIcons.camera,
-                              size: 13, color: Colors.white),
+                          child: const Icon(LucideIcons.pencil,
+                              size: 12, color: Colors.white),
                         ),
                       ),
                     ],
@@ -283,128 +570,116 @@ class ProfileScreen extends StatelessWidget {
                   const SizedBox(height: 8),
                 ],
                 Text(
-                  'TAP AVATAR TO CHANGE',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
                   displayName,
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     color: colors.textPrimary,
-                    fontSize: 22,
+                    fontSize: 21,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   email,
-                  style: TextStyle(color: colors.textMuted, fontSize: 13),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colors.textMuted, fontSize: 12.5),
                 ),
-                const SizedBox(height: 10),
-                if (app.user?.emailVerified == true)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: colors.greenBg,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                      border: Border.all(color: colors.greenBorder),
+                if (schoolBio.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    schoolBio,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: colors.textSecondary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.checkCircle2,
-                            size: 12, color: colors.greenSoft),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Verified',
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: colors.blueBg,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        border: Border.all(color: colors.blueBorder),
+                      ),
+                      child: Text(
+                        streamLabel,
+                        style: TextStyle(
+                          color: colors.blueSoft,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: colors.purpleBg,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        border: Border.all(color: colors.purpleBorder),
+                      ),
+                      child: Text(
+                        countdownSummary,
+                        style: TextStyle(
+                          color: colors.purpleSoft,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (app.user?.emailVerified != true) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 10,
+                    children: [
+                      Text(
+                        'Email not verified',
+                        style: TextStyle(
+                          color: colors.goldLight,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      InkWell(
+                        onTap: app.resendVerification,
+                        child: Text(
+                          'Resend',
                           style: TextStyle(
-                            color: colors.greenSoft,
+                            color: colors.blue,
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
+                            decoration: TextDecoration.underline,
                           ),
                         ),
-                      ],
-                    ),
-                  )
-                else
-                  Column(
-                    children: [
-                      Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 10,
-                        runSpacing: 6,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: colors.goldBg,
-                              borderRadius:
-                                  BorderRadius.circular(AppRadius.pill),
-                              border: Border.all(color: colors.goldBorder),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(LucideIcons.alertTriangle,
-                                    size: 12, color: colors.goldLight),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Email not verified',
-                                  style: TextStyle(
-                                    color: colors.goldLight,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          InkWell(
-                            onTap: app.resendVerification,
-                            child: Text(
-                              'Resend',
-                              style: TextStyle(
-                                color: colors.blue,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                decoration: TextDecoration.underline,
-                              ),
-                            ),
-                          ),
-                          InkWell(
-                            onTap: app.refreshUser,
-                            child: Text(
-                              'Refresh',
-                              style: TextStyle(
-                                color: colors.blue,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                decoration: TextDecoration.underline,
-                              ),
-                            ),
-                          ),
-                        ],
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'If you do not see the verification link in your Inbox, please check your Spam or Junk folder.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: colors.textMuted,
-                          fontSize: 11.5,
+                      InkWell(
+                        onTap: app.refreshUser,
+                        child: Text(
+                          'Refresh',
+                          style: TextStyle(
+                            color: colors.blue,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            decoration: TextDecoration.underline,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                const SizedBox(height: 18),
+                ],
+                const SizedBox(height: 16),
                 Row(
                   children: [
                     _MiniStatBox(
@@ -433,170 +708,15 @@ class ProfileScreen extends StatelessWidget {
             ),
           ),
 
-          // APPEARANCE & SYNC
+          // STREAMLINED PROFILE MENU
           GlassCard(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             margin: const EdgeInsets.only(bottom: 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'APPEARANCE & SYNC',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _ToggleMenuRow(
-                  icon: isDark
-                      ? MdiIcons.weatherNight
-                      : MdiIcons.whiteBalanceSunny,
-                  title: 'App Theme',
-                  desc: isDark
-                      ? 'AMOLED Dark Mode enabled'
-                      : 'Clean Light Mode enabled',
-                  pillText: isDark ? 'DARK' : 'LIGHT',
-                  pillBg: colors.blueBg,
-                  pillBorder: colors.blueBorder,
-                  pillColor: colors.blue,
-                  onTap: app.toggleThemeMode,
-                  colors: colors,
-                ),
-                _ActionMenuRow(
-                  icon: MdiIcons.musicNoteOutline,
-                  title: 'Notification Sound',
-                  desc:
-                      'Current: ${NotificationService.getToneMeta(app.notificationTone).label} (Tap to preview & change)',
-                  trailingIcon: LucideIcons.chevronRight,
-                  trailingColor: colors.blue,
-                  onTap: () => NotificationToneModal.show(context),
-                  colors: colors,
-                ),
-                _ActionMenuRow(
-                  icon: LucideIcons.bellRing,
-                  title: 'Test Notification',
-                  desc: 'Send a sample reminder using your phone notification sound',
-                  trailingIcon: LucideIcons.chevronRight,
-                  trailingColor: colors.green,
-                  onTap: () => app.sendTestReminderNotification(),
-                  colors: colors,
-                ),
-                _ActionMenuRow(
-                  icon: MdiIcons.cloudSyncOutline,
-                  title: 'Offline Sync Queue',
-                  desc: app.isSyncing
-                      ? 'Syncing changes...'
-                      : app.pendingSyncCount > 0
-                          ? '${app.pendingSyncCount} offline change(s) waiting to sync'
-                          : 'All changes synced with cloud',
-                  trailingIcon: LucideIcons.refreshCw,
-                  trailingColor: colors.blue,
-                  onTap: app.syncOfflineQueue,
-                  colors: colors,
-                  last: true,
-                ),
-              ],
-            ),
-          ),
-
-          // ACCOUNT INFO
-          GlassCard(
-            padding: const EdgeInsets.all(18),
-            margin: const EdgeInsets.only(bottom: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'ACCOUNT INFO',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _InfoRow(
-                    icon: LucideIcons.user,
-                    label: 'Display Name',
-                    value: displayName,
-                    colors: colors),
-                _InfoRow(
-                    icon: LucideIcons.penTool,
-                    label: 'Leaderboard Nickname',
-                    value: app.userProfile['nickname']?.toString() ?? '—',
-                    colors: colors),
-                _InfoRow(
-                    icon: LucideIcons.mail,
-                    label: 'Email',
-                    value: email,
-                    colors: colors),
-                _InfoRow(
-                    icon: LucideIcons.shield,
-                    label: 'Sign-in Method',
-                    value: app.userProfile['authProvider'] == 'google'
-                        ? 'Google Sign-In'
-                        : 'Email & Password',
-                    colors: colors),
-                _InfoRow(
-                    icon: MdiIcons.schoolOutline,
-                    label: 'A/L Stream',
-                    value: (app.userProfile['stream']?.toString().isNotEmpty == true)
-                        ? resolveALStream(app.userProfile['stream']?.toString()).label
-                        : 'Not set',
-                    colors: colors),
-                _InfoRow(
-                    icon: LucideIcons.bookOpen,
-                    label: 'A/L Subjects',
-                    value: ((app.userProfile['subjects'] as List?)?.length == 3)
-                        ? resolveUserALSubjects(
-                            app.userProfile['stream']?.toString(),
-                            app.userProfile['subjects'] as List<dynamic>?,
-                          ).map((s) => s.name).join(', ')
-                        : 'Not set',
-                    colors: colors),
-                _InfoRow(
-                    icon: LucideIcons.mapPin,
-                    label: 'Exam District',
-                    value: (app.userProfile['district']?.toString().isNotEmpty == true)
-                        ? sriLankaDistricts
-                            .firstWhere(
-                              (d) => d.id == app.userProfile['district'].toString(),
-                              orElse: () => sriLankaDistricts.first,
-                            )
-                            .name
-                        : 'Not set',
-                    colors: colors),
-                _InfoRow(
-                    icon: MdiIcons.cakeVariantOutline,
-                    label: 'Birthday',
-                    value: (app.userProfile['birthday']?.toString().isNotEmpty == true)
-                        ? app.userProfile['birthday'].toString()
-                        : 'Not set',
-                    colors: colors),
-                _InfoRow(
-                  icon: LucideIcons.calendar,
-                  label: 'Member Since',
-                  value: createdTime,
-                  colors: colors,
-                  last: true,
-                ),
-              ],
-            ),
-          ),
-
-          // ACTIONS
-          GlassCard(
-            padding: const EdgeInsets.all(18),
-            margin: const EdgeInsets.only(bottom: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'ACTIONS',
+                  'MENU',
                   style: TextStyle(
                     color: colors.textMuted,
                     fontSize: 11,
@@ -608,278 +728,69 @@ class ProfileScreen extends StatelessWidget {
                 _ActionMenuRow(
                   icon: MdiIcons.accountEditOutline,
                   title: 'Edit Profile & A/L Details',
-                  desc: 'Name, Photo, Birthday, Exam Date, Stream, Subjects & District',
+                  desc: '$streamLabel • $countdownSummary',
                   onTap: () => ALProfileEditorModal.show(context),
                   colors: colors,
                 ),
                 _ActionMenuRow(
-                  icon: LucideIcons.userCheck,
-                  title: 'Edit Display Name',
-                  desc: 'Change your profile name',
-                  onTap: () => EditNameModal.show(context),
+                  icon: MdiIcons.trophyOutline,
+                  title: 'Leaderboard',
+                  desc: 'Compare points & study streaks',
+                  onTap: () {
+                    app.setShowProfile(false);
+                    app.setActiveTab('leaderboard');
+                  },
                   colors: colors,
                 ),
                 _ActionMenuRow(
-                  icon: LucideIcons.penTool,
-                  title: 'Edit Nickname',
-                  desc: 'Name shown on leaderboard',
-                  onTap: () => EditNicknameModal.show(context),
+                  icon: LucideIcons.sliders,
+                  title: 'App Settings',
+                  desc: 'Theme, sound, sync, password & export',
+                  onTap: () => _showAppSettingsSheet(context, app),
                   colors: colors,
                 ),
                 _ActionMenuRow(
-                  icon: LucideIcons.palette,
-                  title: 'Change Avatar',
-                  desc: 'Pick an icon or upload a photo',
-                  onTap: () => EmojiPickerModal.show(context),
+                  icon: LucideIcons.downloadCloud,
+                  title: 'Check for Updates',
+                  desc: app.updateInfo != null
+                      ? 'v${app.updateInfo!.latestVersion} available'
+                      : 'Installed: v${app.installedAppVersion}',
+                  onTap: () => _handleCheckUpdates(context, app),
                   colors: colors,
                 ),
                 _ActionMenuRow(
-                  icon: LucideIcons.key,
-                  title: 'Change Password',
-                  desc: 'Update your account password',
-                  onTap: () => ChangePasswordModal.show(context),
+                  icon: LucideIcons.info,
+                  title: 'About',
+                  desc: 'StudyPlaner v${app.installedAppVersion}',
+                  onTap: () => _showAboutDialog(context, app),
                   colors: colors,
                 ),
-                _ActionMenuRow(
-                  icon: LucideIcons.fileSpreadsheet,
-                  title: 'Export to Excel (CSV)',
-                  desc: 'Download or share your tasks spreadsheet',
-                  onTap: app.exportTasksCsv,
-                  colors: colors,
-                ),
-                _ActionMenuRow(
-                  icon: LucideIcons.clipboardList,
-                  title: 'Daily Summary',
-                  desc: "View today's overview",
-                  onTap: () => DailySummaryModal.show(context),
-                  colors: colors,
-                  last: true,
-                ),
-              ],
-            ),
-          ),
-
-          // ADMIN TOOLS
-          if (app.isAdmin)
-            GlassCard(
-              variant: 'gold',
-              padding: const EdgeInsets.all(18),
-              margin: const EdgeInsets.only(bottom: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'ADMIN TOOLS',
-                    style: TextStyle(
-                      color: colors.goldLight,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  InkWell(
+                if (app.isAdmin)
+                  _ActionMenuRow(
+                    icon: LucideIcons.newspaper,
+                    title: 'Manage News',
+                    desc: 'Add, edit, or delete announcements',
+                    iconBg: colors.goldBg,
+                    iconColor: colors.gold,
+                    trailingColor: colors.gold,
                     onTap: () => ManageNewsModal.show(
                       context,
                       onAdd: () => NewsFormModal.show(context),
                       onEdit: (item) =>
                           NewsFormModal.show(context, editingNews: item),
                     ),
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 56),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: colors.bgCard,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(color: colors.goldBorder),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              color: colors.goldBg,
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(LucideIcons.newspaper,
-                                size: 17, color: colors.gold),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Manage News',
-                                  style: TextStyle(
-                                    color: colors.textPrimary,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 1),
-                                Text(
-                                  'Add / edit / delete news posts',
-                                  style: TextStyle(
-                                      color: colors.textMuted, fontSize: 12),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Icon(LucideIcons.chevronRight,
-                              size: 14, color: colors.gold),
-                        ],
-                      ),
-                    ),
+                    colors: colors,
                   ),
-                ],
-              ),
-            ),
-
-          // DANGER ZONE
-          GlassCard(
-            variant: 'danger',
-            padding: const EdgeInsets.all(18),
-            margin: const EdgeInsets.only(bottom: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'DANGER ZONE',
-                  style: TextStyle(
-                    color: colors.redSoft,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                InkWell(
-                  onTap: () => _handleDeletePress(context, app),
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 56),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: colors.bgCard,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      border: Border.all(color: colors.redBorder),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: colors.redBg,
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(LucideIcons.userX,
-                              size: 17, color: colors.red),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Delete Account',
-                                style: TextStyle(
-                                  color: colors.redSoft,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 1),
-                              Text(
-                                'Permanently delete your account and all data',
-                                style: TextStyle(
-                                    color: colors.textMuted, fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Icon(LucideIcons.chevronRight,
-                            size: 14, color: colors.red),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // ACCOUNT / LOGOUT
-          GlassCard(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'ACCOUNT',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                InkWell(
+                _ActionMenuRow(
+                  icon: LucideIcons.logOut,
+                  title: 'Sign Out',
+                  desc: 'Sign out from this account',
+                  iconBg: colors.redBg,
+                  iconColor: colors.red,
+                  trailingColor: colors.red,
                   onTap: () => _handleLogoutPress(app),
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 56),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: colors.bgInput,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      border: Border.all(color: colors.border),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: colors.redBg,
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(LucideIcons.logOut,
-                              size: 17, color: colors.red),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Logout',
-                                style: TextStyle(
-                                  color: colors.textPrimary,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 1),
-                              Text(
-                                'Sign out from this account',
-                                style: TextStyle(
-                                    color: colors.textMuted, fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Icon(LucideIcons.chevronRight,
-                            size: 14, color: colors.textMuted),
-                      ],
-                    ),
-                  ),
+                  colors: colors,
+                  last: true,
                 ),
               ],
             ),
@@ -940,80 +851,14 @@ class _MiniStatBox extends StatelessWidget {
   }
 }
 
-class _InfoRow extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final AppColors colors;
-  final bool last;
-
-  const _InfoRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.colors,
-    this.last = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: EdgeInsets.only(bottom: last ? 0 : 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.bgInput,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: colors.border),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: colors.blueBg,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            alignment: Alignment.center,
-            child: Icon(icon, size: 15, color: colors.blue),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label.toUpperCase(),
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  value,
-                  style: TextStyle(
-                    color: colors.textPrimary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ActionMenuRow extends StatelessWidget {
   final IconData icon;
   final String title;
   final String desc;
   final IconData? trailingIcon;
   final Color? trailingColor;
+  final Color? iconBg;
+  final Color? iconColor;
   final VoidCallback onTap;
   final AppColors colors;
   final bool last;
@@ -1024,6 +869,8 @@ class _ActionMenuRow extends StatelessWidget {
     required this.desc,
     this.trailingIcon,
     this.trailingColor,
+    this.iconBg,
+    this.iconColor,
     required this.onTap,
     required this.colors,
     this.last = false,
@@ -1050,11 +897,11 @@ class _ActionMenuRow extends StatelessWidget {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: colors.blueBg,
+                  color: iconBg ?? colors.blueBg,
                   borderRadius: BorderRadius.circular(11),
                 ),
                 alignment: Alignment.center,
-                child: Icon(icon, size: 17, color: colors.blue),
+                child: Icon(icon, size: 17, color: iconColor ?? colors.blue),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1072,6 +919,8 @@ class _ActionMenuRow extends StatelessWidget {
                     const SizedBox(height: 1),
                     Text(
                       desc,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: colors.textMuted, fontSize: 12),
                     ),
                   ],

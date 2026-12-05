@@ -281,3 +281,73 @@ int compareSemver(String? current, String? latest) {
   }
   return 0;
 }
+
+/// Shared task list comparator used across both TasksScreen and HomeWidget sync
+/// so the home screen widget preserves the user's selected sort order.
+void sortPendingTasks(List<Map<String, dynamic>> tasks, String sortBy) {
+  tasks.sort((a, b) {
+    switch (sortBy) {
+      case 'deadline':
+        final aI = getDeadlineInfo(
+          a['deadline']?.toString(),
+          !a.containsKey('reminderAt') ? a['deadlineTime']?.toString() : null,
+        );
+        final bI = getDeadlineInfo(
+          b['deadline']?.toString(),
+          !b.containsKey('reminderAt') ? b['deadlineTime']?.toString() : null,
+        );
+        if (aI.priority != bI.priority) return aI.priority.compareTo(bI.priority);
+        return (a['createdAt']?.toString() ?? '')
+            .compareTo(b['createdAt']?.toString() ?? '');
+      case 'created':
+        return (b['createdAt']?.toString() ?? '')
+            .compareTo(a['createdAt']?.toString() ?? '');
+      case 'oldest':
+        return (a['createdAt']?.toString() ?? '')
+            .compareTo(b['createdAt']?.toString() ?? '');
+      case 'points':
+        return calculatePoints(b['deadline']?.toString())
+            .points
+            .compareTo(calculatePoints(a['deadline']?.toString()).points);
+      case 'alpha':
+        return (a['title']?.toString() ?? '')
+            .toLowerCase()
+            .compareTo((b['title']?.toString() ?? '').toLowerCase());
+      case 'alpha-desc':
+        return (b['title']?.toString() ?? '')
+            .toLowerCase()
+            .compareTo((a['title']?.toString() ?? '').toLowerCase());
+      default:
+        return 0;
+    }
+  });
+}
+
+/// Resolves a task's completion timestamp from `completedAt` (falling back to
+/// `updatedAt` on legacy completed records).
+DateTime? resolveCompletedAt(Map<String, dynamic> task) {
+  final rawCompleted = task['completedAt']?.toString().trim() ?? '';
+  if (rawCompleted.isNotEmpty) {
+    final parsed = DateTime.tryParse(rawCompleted)?.toLocal();
+    if (parsed != null) return parsed;
+  }
+  final rawUpdated = task['updatedAt']?.toString().trim() ?? '';
+  if (rawUpdated.isNotEmpty) {
+    final parsed = DateTime.tryParse(rawUpdated)?.toLocal();
+    if (parsed != null) return parsed;
+  }
+  return null;
+}
+
+/// Returns true when a completed task is 7 or more days old and should be
+/// pruned/archived from the active task list UI.
+bool isCompletedTaskExpired(
+  Map<String, dynamic> task, [
+  DateTime? referenceNow,
+]) {
+  if (task['completed'] != true) return false;
+  final completedAt = resolveCompletedAt(task);
+  if (completedAt == null) return false;
+  final now = referenceNow ?? DateTime.now();
+  return now.difference(completedAt).inDays >= 7;
+}

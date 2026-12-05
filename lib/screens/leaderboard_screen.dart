@@ -16,29 +16,57 @@ class LeaderboardScreen extends StatefulWidget {
 }
 
 class _LeaderboardScreenState extends State<LeaderboardScreen> {
-  bool _loading = true;
+  bool _loading = false;
+  bool _refreshing = false;
   String _error = '';
   List<LeaderboardRow> _rows = [];
 
   @override
   void initState() {
     super.initState();
+    final app = context.read<AppProvider>();
+    if (app.cachedLeaderboardRows.isNotEmpty) {
+      // Frame-1 instant cache-first rendering with no blocking spinner
+      _rows = app.cachedLeaderboardRows;
+      _loading = false;
+    } else {
+      _loading = true;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
     if (!mounted) return;
+    final app = context.read<AppProvider>();
+    if (!forceRefresh && _rows.isNotEmpty && !app.shouldRefreshLeaderboard) {
+      if (_loading) setState(() => _loading = false);
+      return;
+    }
     setState(() {
-      _loading = true;
+      if (_rows.isEmpty) {
+        _loading = true;
+      } else {
+        _refreshing = true;
+      }
       _error = '';
     });
     try {
-      final data = await context.read<AppProvider>().fetchLeaderboard();
-      if (mounted) setState(() => _rows = data);
+      final data = await app.fetchLeaderboard(forceRefresh: forceRefresh);
+      if (mounted) {
+        setState(() {
+          _rows = data;
+          _loading = false;
+          _refreshing = false;
+        });
+      }
     } catch (err) {
-      if (mounted) setState(() => _error = err.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          if (_rows.isEmpty) _error = err.toString();
+          _loading = false;
+          _refreshing = false;
+        });
+      }
     }
   }
 
@@ -47,6 +75,9 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     final app = context.watch<AppProvider>();
     final colors = app.colors;
     final showOnLeaderboard = app.userProfile['showInLeaderboard'] == true;
+    final rows = app.cachedLeaderboardRows.isNotEmpty
+        ? app.cachedLeaderboardRows
+        : _rows;
 
     return GlassCard(
       child: Column(
@@ -75,12 +106,12 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               ),
               const SizedBox(height: 2),
               Text(
-                'Top 100 Students by Points',
+                'Top 50 Students by Points',
                 style: TextStyle(color: colors.textMuted, fontSize: 13),
               ),
               const SizedBox(height: 10),
               InkWell(
-                onTap: _load,
+                onTap: _refreshing ? null : () => _load(forceRefresh: true),
                 borderRadius: BorderRadius.circular(AppRadius.pill),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -93,10 +124,14 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(LucideIcons.refreshCw, size: 12, color: colors.blue),
+                      Icon(
+                        LucideIcons.refreshCw,
+                        size: 12,
+                        color: colors.blue,
+                      ),
                       const SizedBox(width: 6),
                       Text(
-                        'Refresh',
+                        _refreshing ? 'Refreshing...' : 'Refresh',
                         style: TextStyle(
                           color: colors.blue,
                           fontSize: 12,
@@ -110,7 +145,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             ],
           ),
           const SizedBox(height: 18),
-          if (_loading)
+          if (_loading && rows.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 34),
               child: Column(
@@ -124,7 +159,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                 ],
               ),
             )
-          else if (_error.isNotEmpty)
+          else if (_error.isNotEmpty && rows.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 34),
               child: Column(
@@ -143,7 +178,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                 ],
               ),
             )
-          else if (_rows.isEmpty)
+          else if (rows.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 34),
               child: Column(
@@ -170,8 +205,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             )
           else
             Column(
-              children: List.generate(_rows.length, (idx) {
-                final u = _rows[idx];
+              children: List.generate(rows.length, (idx) {
+                final u = rows[idx];
                 final rank = idx + 1;
                 final isMe = app.user?.uid == u.uid;
 

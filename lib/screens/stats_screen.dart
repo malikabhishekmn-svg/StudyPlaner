@@ -22,11 +22,9 @@ class _StatsScreenState extends State<StatsScreen> {
     final app = context.watch<AppProvider>();
     final colors = app.colors;
 
-    final totalTasks = app.allTasks.length;
-    final completedCount =
-        app.allTasks.where((t) => t['completed'] == true).length;
-    final completionRate =
-        totalTasks > 0 ? ((completedCount / totalTasks) * 100).round() : 0;
+    final totalTasks = app.totalTasksIncludingArchivedCount;
+    final completedCount = app.totalCompletedTasksCount;
+    final completionRate = app.completionRatePercent;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

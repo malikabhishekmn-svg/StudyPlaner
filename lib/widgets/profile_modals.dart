@@ -1428,7 +1428,7 @@ class _DeleteAccountFlowDialogState extends State<DeleteAccountFlowDialog> {
           ),
           ElevatedButton.icon(
             onPressed: () async {
-              await app.exportTasksCsv();
+              await app.exportStudyReportPdf();
               if (mounted) setState(() => _step = 2);
             },
             style: ElevatedButton.styleFrom(

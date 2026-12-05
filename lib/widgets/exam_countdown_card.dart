@@ -7,6 +7,7 @@ import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../utils/helpers.dart';
 import '../utils/study_tree.dart';
+import 'exam_countdown_share_card.dart';
 import 'glass_card.dart';
 import 'study_tree_svg.dart';
 
@@ -20,6 +21,7 @@ class ExamCountdownCard extends StatefulWidget {
 class _ExamCountdownCardState extends State<ExamCountdownCard> {
   late int _nowMs;
   Timer? _timer;
+  bool _sharing = false;
 
   @override
   void initState() {
@@ -38,6 +40,26 @@ class _ExamCountdownCardState extends State<ExamCountdownCard> {
   void dispose() {
     _timer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _handleShareCountdown(
+    BuildContext context,
+    AppProvider app,
+    ExamCountdownInfo countdown,
+  ) async {
+    if (_sharing) return;
+    if (!countdown.isSet) {
+      _openConfigModal(context, app);
+      return;
+    }
+    setState(() => _sharing = true);
+    try {
+      await shareExamCountdownCard(context: context, app: app);
+    } catch (e) {
+      app.showToast('Unable to share countdown card: $e', type: 'error');
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
   }
 
   void _openConfigModal(BuildContext context, AppProvider app) {
@@ -85,48 +107,96 @@ class _ExamCountdownCardState extends State<ExamCountdownCard> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: colors.blueBg,
-                              borderRadius: BorderRadius.circular(AppRadius.pill),
-                              border: Border.all(color: colors.blueBorder),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(MdiIcons.schoolOutline, size: 12, color: colors.blue),
-                                const SizedBox(width: 5),
-                                Text(
-                                  'A/L EXAM COUNTDOWN',
-                                  style: TextStyle(
-                                    color: colors.blue,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.6,
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: colors.blueBg,
+                                borderRadius: BorderRadius.circular(AppRadius.pill),
+                                border: Border.all(color: colors.blueBorder),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(MdiIcons.schoolOutline, size: 12, color: colors.blue),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      'A/L EXAM COUNTDOWN',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: colors.blue,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.6,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                          InkWell(
-                            onTap: () => _openConfigModal(context, app),
-                            borderRadius: BorderRadius.circular(9),
-                            child: Container(
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: colors.bgInput,
-                                borderRadius: BorderRadius.circular(9),
-                                border: Border.all(color: colors.border),
+                          const SizedBox(width: 6),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Tooltip(
+                                message: 'Share Countdown',
+                                child: InkWell(
+                                  onTap: () => _handleShareCountdown(
+                                      context, app, countdown),
+                                  borderRadius: BorderRadius.circular(9),
+                                  child: Container(
+                                    width: 28,
+                                    height: 28,
+                                    decoration: BoxDecoration(
+                                      color: colors.blueBg,
+                                      borderRadius: BorderRadius.circular(9),
+                                      border: Border.all(color: colors.blueBorder),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: _sharing
+                                        ? SizedBox(
+                                            width: 12,
+                                            height: 12,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 1.8,
+                                              color: colors.blue,
+                                            ),
+                                          )
+                                        : Icon(
+                                            LucideIcons.share2,
+                                            size: 13.5,
+                                            color: colors.blue,
+                                          ),
+                                  ),
+                                ),
                               ),
-                              alignment: Alignment.center,
-                              child: Icon(
-                                MdiIcons.tuneVariant,
-                                size: 14,
-                                color: colors.textSecondary,
+                              const SizedBox(width: 6),
+                              Tooltip(
+                                message: 'Exam Countdown Settings',
+                                child: InkWell(
+                                  onTap: () => _openConfigModal(context, app),
+                                  borderRadius: BorderRadius.circular(9),
+                                  child: Container(
+                                    width: 28,
+                                    height: 28,
+                                    decoration: BoxDecoration(
+                                      color: colors.bgInput,
+                                      borderRadius: BorderRadius.circular(9),
+                                      border: Border.all(color: colors.border),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      MdiIcons.tuneVariant,
+                                      size: 14,
+                                      color: colors.textSecondary,
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         ],
                       ),

@@ -14,209 +14,344 @@ class ViewTaskModal extends StatelessWidget {
   const ViewTaskModal({super.key, required this.task});
 
   static Future<void> show(BuildContext context, Map<String, dynamic> task) {
-    return showDialog<void>(
+    return showModalBottomSheet<void>(
       context: context,
-      barrierColor: const Color.fromRGBO(15, 23, 42, 0.6),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: const Color.fromRGBO(2, 6, 23, 0.72),
       builder: (_) => ViewTaskModal(task: task),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.watch<AppProvider>().colors;
+    final app = context.watch<AppProvider>();
+    final colors = app.colors;
+    final taskId = task['id']?.toString() ?? '';
+    final liveTask = taskId.isNotEmpty
+        ? app.allTasks.firstWhere(
+            (t) => t['id']?.toString() == taskId,
+            orElse: () => task,
+          )
+        : task;
+
+    final isCompleted = liveTask['completed'] == true;
+    final deadline = liveTask['deadline']?.toString() ?? '';
     final info = getDeadlineInfo(
-      task['deadline']?.toString(),
-      !task.containsKey('reminderAt') ? task['deadlineTime']?.toString() : null,
+      deadline.isNotEmpty ? deadline : null,
+      !liveTask.containsKey('reminderAt')
+          ? liveTask['deadlineTime']?.toString()
+          : null,
     );
-    final reminderDateObj = getTaskReminderDate(task);
+    final reminderDateObj = getTaskReminderDate(liveTask);
     final reminderText =
         reminderDateObj != null ? formatReminderDisplay(reminderDateObj) : '';
-    final subtasks = (task['subtasks'] as List?) ?? [];
+    final subtasks = (liveTask['subtasks'] as List?) ?? [];
     final doneCount =
         subtasks.where((s) => s is Map && s['done'] == true).length;
-    final className = task['className']?.toString() ?? '';
-    final notes = task['notes']?.toString() ?? '';
+    final className = liveTask['className']?.toString().trim() ?? '';
+    final notes = liveTask['notes']?.toString() ?? '';
+    final pts = calculatePoints(deadline.isNotEmpty ? deadline : null);
+    final earnedPoints = (liveTask['earnedPoints'] as num?)?.toInt() ?? 0;
+    final xpValue = isCompleted && earnedPoints > 0 ? earnedPoints : pts.points;
+    final subtaskPct =
+        subtasks.isNotEmpty ? (doneCount / subtasks.length).clamp(0.0, 1.0) : 0.0;
 
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(16),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 480,
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.88,
+      ),
+      decoration: BoxDecoration(
+        gradient: colors.isDark
+            ? const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+              )
+            : null,
+        color: colors.isDark ? null : colors.bgCard,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        border: Border.all(
+          color: colors.isDark ? const Color(0xFF334155) : colors.border,
         ),
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: colors.bgCard,
-            borderRadius: BorderRadius.circular(AppRadius.xl),
-            border: Border.all(color: colors.border),
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Column(
-                  children: [
-                    Container(
-                      width: 54,
-                      height: 54,
-                      margin: const EdgeInsets.only(bottom: 10),
-                      decoration: BoxDecoration(
-                        color: colors.blueBg,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: colors.blueBorder),
-                      ),
-                      alignment: Alignment.center,
-                      child: Icon(MdiIcons.eyeOutline, size: 26, color: colors.blue),
-                    ),
-                    Text(
-                      task['title']?.toString() ?? '',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: colors.textPrimary,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      runSpacing: 6,
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: colors.isDark
+                        ? const Color(0xFF475569)
+                        : colors.border,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          info.label,
-                          style: TextStyle(color: colors.textMuted, fontSize: 13),
-                        ),
-                        if (className.isNotEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: colors.purpleBg,
-                              borderRadius: BorderRadius.circular(AppRadius.pill),
-                              border: Border.all(color: colors.purpleBorder),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(LucideIcons.graduationCap,
-                                    size: 11, color: colors.purpleSoft),
-                                const SizedBox(width: 4),
-                                Text(
-                                  className,
-                                  style: TextStyle(
-                                    color: colors.purpleSoft,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isCompleted ? colors.greenBg : colors.blueBg,
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                            border: Border.all(
+                              color: isCompleted
+                                  ? colors.greenBorder
+                                  : colors.blueBorder,
                             ),
                           ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isCompleted
+                                    ? LucideIcons.checkCircle2
+                                    : LucideIcons.clock,
+                                size: 11,
+                                color: isCompleted
+                                    ? colors.greenSoft
+                                    : colors.blueSoft,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                isCompleted ? 'COMPLETED' : 'ACTIVE TASK',
+                                style: TextStyle(
+                                  color: isCompleted
+                                      ? colors.greenSoft
+                                      : colors.blueSoft,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.7,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          liveTask['title']?.toString() ?? '',
+                          style: TextStyle(
+                            color: colors.textPrimary,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            height: 1.28,
+                          ),
+                        ),
                       ],
                     ),
-                    if (reminderText.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: colors.blueBg,
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                          border: Border.all(color: colors.blueBorder),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(MdiIcons.bellRingOutline,
-                                size: 12, color: colors.blue),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Reminder: $reminderText',
-                              style: TextStyle(
-                                color: colors.blueSoft,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
+                  ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: () => Navigator.of(context).pop(),
+                    borderRadius: BorderRadius.circular(18),
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: colors.bgInput,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: colors.border),
                       ),
-                    ],
+                      alignment: Alignment.center,
+                      child: Icon(
+                        LucideIcons.x,
+                        size: 16,
+                        color: colors.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (className.isNotEmpty)
+                    _DetailBadgePill(
+                      bg: colors.purpleBg,
+                      border: colors.purpleBorder,
+                      icon: LucideIcons.graduationCap,
+                      iconColor: colors.purpleSoft,
+                      label: className,
+                      textColor: colors.purpleSoft,
+                    ),
+                  if (deadline.isNotEmpty)
+                    _DetailBadgePill(
+                      bg: info.cls == 'overdue' ? colors.redBg : colors.blueBg,
+                      border: info.cls == 'overdue'
+                          ? colors.redBorder
+                          : colors.blueBorder,
+                      icon: LucideIcons.calendar,
+                      iconColor: info.cls == 'overdue'
+                          ? colors.redSoft
+                          : colors.blueSoft,
+                      label: 'Due: ${info.label}',
+                      textColor: info.cls == 'overdue'
+                          ? colors.redSoft
+                          : colors.blueSoft,
+                    ),
+                  if (reminderText.isNotEmpty)
+                    _DetailBadgePill(
+                      bg: colors.blueBg,
+                      border: colors.blueBorder,
+                      icon: MdiIcons.bellRingOutline,
+                      iconColor: colors.blueLight,
+                      label: reminderText,
+                      textColor: colors.blueSoft,
+                    ),
+                  _DetailBadgePill(
+                    bg: colors.goldBg,
+                    border: colors.goldBorder,
+                    icon: MdiIcons.star,
+                    iconColor: colors.gold,
+                    label: '+$xpValue XP',
+                    textColor: colors.goldLight,
+                  ),
+                ],
+              ),
+              if (notes.trim().isNotEmpty) ...[
+                const SizedBox(height: 18),
+                Text(
+                  'NOTES',
+                  style: TextStyle(
+                    color: colors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(13),
+                  decoration: BoxDecoration(
+                    color: colors.bgInput,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Text(
+                    notes,
+                    style: TextStyle(
+                      color: colors.textSecondary,
+                      fontSize: 13.5,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+              ],
+              if (subtasks.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'SUBTASKS CHECKLIST',
+                      style: TextStyle(
+                        color: colors.textMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                    Text(
+                      '$doneCount/${subtasks.length} Done',
+                      style: TextStyle(
+                        color: doneCount == subtasks.length
+                            ? colors.greenSoft
+                            : colors.blueSoft,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 16),
-                if (notes.trim().isNotEmpty) ...[
-                  Text(
-                    'NOTES',
-                    style: TextStyle(
-                      color: colors.textMuted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.8,
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: subtaskPct,
+                    minHeight: 6,
+                    backgroundColor: colors.bgInput,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      doneCount == subtasks.length ? colors.green : colors.blue,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: colors.bgInput,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      border: Border.all(color: colors.border),
-                    ),
-                    child: Text(
-                      notes,
-                      style: TextStyle(
-                        color: colors.textSecondary,
-                        fontSize: 14,
-                        height: 1.43,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                if (subtasks.isNotEmpty) ...[
-                  Text(
-                    'SUBTASKS ($doneCount/${subtasks.length})',
-                    style: TextStyle(
-                      color: colors.textMuted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...subtasks.map((s) {
-                    final st = Map<String, dynamic>.from(s as Map);
-                    final done = st['done'] == true;
-                    return Opacity(
-                      opacity: done ? 0.6 : 1.0,
+                ),
+                const SizedBox(height: 10),
+                ...List.generate(subtasks.length, (idx) {
+                  final raw = subtasks[idx];
+                  final st = raw is Map
+                      ? Map<String, dynamic>.from(raw)
+                      : <String, dynamic>{'text': raw.toString(), 'done': false};
+                  final done = st['done'] == true;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 7),
+                    child: InkWell(
+                      onTap: taskId.isNotEmpty
+                          ? () => app.toggleTaskSubtask(taskId, idx)
+                          : null,
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
                       child: Container(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.all(10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
                         decoration: BoxDecoration(
-                          color: colors.bgInput,
+                          color: done ? colors.greenBg : colors.bgInput,
                           borderRadius: BorderRadius.circular(AppRadius.sm),
-                          border: Border.all(color: colors.border),
+                          border: Border.all(
+                            color: done ? colors.greenBorder : colors.border,
+                          ),
                         ),
                         child: Row(
                           children: [
-                            Icon(
-                              done ? MdiIcons.checkCircle : MdiIcons.circleOutline,
-                              size: 16,
-                              color: done ? colors.green : colors.blue,
+                            Container(
+                              width: 21,
+                              height: 21,
+                              decoration: BoxDecoration(
+                                color: done ? colors.green : Colors.transparent,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: done ? colors.green : colors.blueSoft,
+                                  width: 1.8,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: done
+                                  ? const Icon(
+                                      LucideIcons.check,
+                                      size: 13,
+                                      color: Colors.white,
+                                    )
+                                  : null,
                             ),
-                            const SizedBox(width: 10),
+                            const SizedBox(width: 11),
                             Expanded(
                               child: Text(
                                 st['text']?.toString() ?? '',
                                 style: TextStyle(
-                                  color: colors.textPrimary,
-                                  fontSize: 13,
+                                  color: done
+                                      ? colors.textMuted
+                                      : colors.textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
                                   decoration: done
                                       ? TextDecoration.lineThrough
                                       : TextDecoration.none,
@@ -226,34 +361,119 @@ class ViewTaskModal extends StatelessWidget {
                           ],
                         ),
                       ),
-                    );
-                  }),
-                  const SizedBox(height: 10),
-                ],
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).pop(),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    backgroundColor: colors.bgInput,
-                    side: BorderSide(color: colors.border),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.md),
                     ),
-                  ),
-                  icon: Icon(LucideIcons.x, size: 14, color: colors.textSecondary),
-                  label: Text(
-                    'Close',
-                    style: TextStyle(
-                      color: colors.textSecondary,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
+                  );
+                }),
               ],
-            ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        if (taskId.isNotEmpty) {
+                          app.deleteTask(taskId);
+                        }
+                      },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(46),
+                        backgroundColor: colors.redBg,
+                        side: BorderSide(color: colors.redBorder),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                        ),
+                      ),
+                      icon: Icon(LucideIcons.trash2, size: 15, color: colors.red),
+                      label: Text(
+                        'Delete',
+                        style: TextStyle(
+                          color: colors.redSoft,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        final rootNavigator = Navigator.of(context);
+                        final navContext = rootNavigator.context;
+                        rootNavigator.pop();
+                        EditTaskModal.show(navContext, liveTask);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(46),
+                        backgroundColor: colors.blue,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                        ),
+                      ),
+                      icon: const Icon(LucideIcons.pencil, size: 15),
+                      label: const Text(
+                        'Edit Task',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DetailBadgePill extends StatelessWidget {
+  final Color bg;
+  final Color border;
+  final IconData icon;
+  final Color iconColor;
+  final String label;
+  final Color textColor;
+
+  const _DetailBadgePill({
+    required this.bg,
+    required this.border,
+    required this.icon,
+    required this.iconColor,
+    required this.label,
+    required this.textColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: iconColor),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              color: textColor,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1246,7 +1466,10 @@ class _CompletedTasksModalState extends State<CompletedTasksModal> {
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     final colors = app.colors;
-    final completedList = app.allTasks.where((t) => t['completed'] == true).toList()
+    final now = DateTime.now();
+    final completedList = app.allTasks
+        .where((t) => t['completed'] == true && !isCompletedTaskExpired(t, now))
+        .toList()
       ..sort((a, b) {
         final bStr = (b['completedAt'] ?? b['createdAt'] ?? '').toString();
         final aStr = (a['completedAt'] ?? a['createdAt'] ?? '').toString();

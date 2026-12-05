@@ -35,8 +35,7 @@ class ScoreBadgesScreen extends StatelessWidget {
     final progressPct =
         nextLevel != null ? (progressVal / progressRange).clamp(0.0, 1.0) : 1.0;
 
-    final completedCount =
-        app.allTasks.where((t) => t['completed'] == true).length;
+    final completedCount = app.totalCompletedTasksCount;
     final currentStreak = (app.userStats['currentStreak'] as num?)?.toInt() ?? 0;
     final bestStreak = (app.userStats['bestStreak'] as num?)?.toInt() ?? 0;
 

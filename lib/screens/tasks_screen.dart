@@ -22,7 +22,7 @@ class TasksScreen extends StatefulWidget {
 }
 
 class _TasksScreenState extends State<TasksScreen> {
-  String _sortBy = 'deadline';
+  String _selectedSubject = '';
 
   void _showSortModal(BuildContext context, AppProvider app) {
     final colors = app.colors;
@@ -54,12 +54,12 @@ class _TasksScreenState extends State<TasksScreen> {
                 ),
                 const SizedBox(height: 12),
                 ...sortOptions.map((opt) {
-                  final active = _sortBy == opt.value;
+                  final active = app.taskSortOrder == opt.value;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: InkWell(
                       onTap: () {
-                        setState(() => _sortBy = opt.value);
+                        app.setTaskSortOrder(opt.value);
                         Navigator.of(ctx).pop();
                       },
                       borderRadius: BorderRadius.circular(AppRadius.md),
@@ -131,47 +131,45 @@ class _TasksScreenState extends State<TasksScreen> {
       });
     }
 
-    final filtered = List<Map<String, dynamic>>.from(app.allTasks);
+    final now = DateTime.now();
+    final subjectOptions = <String>[];
+    final seenSubjectsLower = <String>{};
+    void addSubjectCandidate(String? raw) {
+      final clean = raw?.trim() ?? '';
+      if (clean.isEmpty) return;
+      if (seenSubjectsLower.add(clean.toLowerCase())) {
+        subjectOptions.add(clean);
+      }
+    }
+
+    for (final c in app.allClasses) {
+      addSubjectCandidate(c['name']?.toString());
+    }
+    for (final t in app.allTasks) {
+      if (t['completed'] == true && isCompletedTaskExpired(t, now)) continue;
+      addSubjectCandidate(t['className']?.toString());
+    }
+
+    final activeSubject = _selectedSubject.isNotEmpty &&
+            seenSubjectsLower.contains(_selectedSubject.toLowerCase())
+        ? _selectedSubject
+        : '';
+
+    final filtered = activeSubject.isEmpty
+        ? List<Map<String, dynamic>>.from(app.allTasks)
+        : app.allTasks
+            .where((t) =>
+                (t['className']?.toString().trim().toLowerCase() ?? '') ==
+                activeSubject.toLowerCase())
+            .toList();
 
     final pendingList =
         filtered.where((t) => t['completed'] != true).toList();
-    final completedList =
-        filtered.where((t) => t['completed'] == true).toList();
+    final completedList = filtered
+        .where((t) => t['completed'] == true && !isCompletedTaskExpired(t, now))
+        .toList();
 
-    pendingList.sort((a, b) {
-      switch (_sortBy) {
-        case 'deadline':
-          final aI = getDeadlineInfo(
-            a['deadline']?.toString(),
-            !a.containsKey('reminderAt') ? a['deadlineTime']?.toString() : null,
-          );
-          final bI = getDeadlineInfo(
-            b['deadline']?.toString(),
-            !b.containsKey('reminderAt') ? b['deadlineTime']?.toString() : null,
-          );
-          if (aI.priority != bI.priority) return aI.priority.compareTo(bI.priority);
-          return (a['createdAt']?.toString() ?? '')
-              .compareTo(b['createdAt']?.toString() ?? '');
-        case 'created':
-          return (b['createdAt']?.toString() ?? '')
-              .compareTo(a['createdAt']?.toString() ?? '');
-        case 'oldest':
-          return (a['createdAt']?.toString() ?? '')
-              .compareTo(b['createdAt']?.toString() ?? '');
-        case 'points':
-          return calculatePoints(b['deadline']?.toString())
-              .points
-              .compareTo(calculatePoints(a['deadline']?.toString()).points);
-        case 'alpha':
-          return (a['title']?.toString() ?? '')
-              .compareTo(b['title']?.toString() ?? '');
-        case 'alpha-desc':
-          return (b['title']?.toString() ?? '')
-              .compareTo(a['title']?.toString() ?? '');
-        default:
-          return 0;
-      }
-    });
+    sortPendingTasks(pendingList, app.taskSortOrder);
 
     completedList.sort((a, b) {
       final bTime = DateTime.tryParse(
@@ -185,16 +183,15 @@ class _TasksScreenState extends State<TasksScreen> {
       return bTime.compareTo(aTime);
     });
 
-    final totalCount = app.allTasks.length;
-    final completedCount =
-        app.allTasks.where((t) => t['completed'] == true).length;
-    final pendingCount = totalCount - completedCount;
+    final totalCount = pendingList.length + completedList.length;
+    final completedCount = completedList.length;
+    final pendingCount = pendingList.length;
 
     final visibleCompleted =
         completedList.take(_completedPreviewLimit).toList();
     final hasMoreCompleted = completedList.length > _completedPreviewLimit;
     final currentSort = sortOptions.firstWhere(
-      (s) => s.value == _sortBy,
+      (s) => s.value == app.taskSortOrder,
       orElse: () => sortOptions.first,
     );
 
@@ -279,8 +276,60 @@ class _TasksScreenState extends State<TasksScreen> {
           ),
         ),
 
+        // QUICK SUBJECT FILTER CHIPS
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: SizedBox(
+            height: 36,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: 1 + subjectOptions.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final isAll = index == 0;
+                final label = isAll ? 'All' : subjectOptions[index - 1];
+                final selected = isAll
+                    ? activeSubject.isEmpty
+                    : activeSubject.toLowerCase() == label.toLowerCase();
+                return InkWell(
+                  onTap: () {
+                    setState(() {
+                      _selectedSubject = isAll ? '' : label;
+                    });
+                  },
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color:
+                          selected ? const Color(0xFF3B82F6) : colors.bgCard,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      border: Border.all(
+                        color:
+                            selected ? const Color(0xFF3B82F6) : colors.border,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        color: selected ? Colors.white : colors.textSecondary,
+                        fontSize: 12.5,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+
         // TASK LIST
-        if (filtered.isEmpty)
+        if (pendingList.isEmpty && completedList.isEmpty)
           GlassCard(
             margin: const EdgeInsets.only(bottom: 12),
             padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 16),
@@ -293,10 +342,35 @@ class _TasksScreenState extends State<TasksScreen> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'No tasks yet! Tap + below to add your first study goal.',
+                  activeSubject.isEmpty
+                      ? 'No tasks yet! Tap + below to add your first study goal.'
+                      : 'No tasks for "$activeSubject" yet.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: colors.textMuted, fontSize: 14.5),
                 ),
+                if (activeSubject.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  InkWell(
+                    onTap: () => setState(() => _selectedSubject = ''),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF3B82F6),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                      ),
+                      child: const Text(
+                        'Show All Tasks',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           )

@@ -8,6 +8,7 @@ import '../constants/game_config.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../utils/helpers.dart';
+import '../utils/study_tree.dart';
 import '../utils/uni_selector_data.dart';
 import '../utils/z_score_calculator.dart';
 import 'avatar_view.dart';
@@ -437,9 +438,11 @@ class ALProfileEditorModal extends StatefulWidget {
     String title = 'Edit Profile & A/L Details',
     String subtitle = 'Changes sync across Countdown, Widgets & Z-Score Calculator.',
   }) {
-    return showDialog<void>(
+    return showModalBottomSheet<void>(
       context: context,
-      barrierColor: const Color.fromRGBO(2, 6, 23, 0.72),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: const Color.fromRGBO(2, 6, 23, 0.76),
       builder: (_) => ALProfileEditorModal(
         title: title,
         subtitle: subtitle,
@@ -453,6 +456,9 @@ class ALProfileEditorModal extends StatefulWidget {
 
 class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
   late final TextEditingController _nameCtrl;
+  late final TextEditingController _nicknameCtrl;
+  late final TextEditingController _bioSchoolCtrl;
+  late final TextEditingController _targetGoalCtrl;
   late String _avatar;
   late String _avatarType;
   late String _birthday;
@@ -472,6 +478,15 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
       text: (app.user?.displayName?.trim().isNotEmpty == true)
           ? app.user!.displayName!.trim()
           : (profile['displayName']?.toString() ?? ''),
+    );
+    _nicknameCtrl = TextEditingController(
+      text: profile['nickname']?.toString() ?? '',
+    );
+    _bioSchoolCtrl = TextEditingController(
+      text: profile['school']?.toString() ?? profile['bio']?.toString() ?? '',
+    );
+    _targetGoalCtrl = TextEditingController(
+      text: profile['targetGoal']?.toString() ?? '',
     );
     _avatar = profile['avatar']?.toString() ?? defaultAvatar;
     _avatarType = profile['avatarType']?.toString() ?? 'icon';
@@ -494,6 +509,9 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _nicknameCtrl.dispose();
+    _bioSchoolCtrl.dispose();
+    _targetGoalCtrl.dispose();
     super.dispose();
   }
 
@@ -547,7 +565,7 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
   Future<void> _save(AppProvider app) async {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = 'Full name is required.');
+      setState(() => _error = 'Display name is required.');
       return;
     }
     if (_birthday.isEmpty) {
@@ -565,6 +583,10 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
     try {
       await app.updateALProfile(
         displayName: name,
+        nickname: _nicknameCtrl.text.trim().isNotEmpty
+            ? _nicknameCtrl.text.trim()
+            : name,
+        bioOrSchool: _bioSchoolCtrl.text.trim(),
         avatar: _avatar,
         avatarType: _avatarType,
         birthday: _birthday,
@@ -572,6 +594,7 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
         streamId: _streamId,
         subjects: _subjectIds,
         districtId: _districtId,
+        targetGoal: _targetGoalCtrl.text.trim(),
       );
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
@@ -581,31 +604,73 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
     }
   }
 
+  InputDecoration _inputDecoration(
+    AppColors colors, {
+    required String hint,
+    required IconData icon,
+  }) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: colors.textDim, fontSize: 13),
+      filled: true,
+      fillColor: colors.bgInput,
+      prefixIcon: Icon(icon, size: 15, color: colors.textMuted),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderSide: BorderSide(color: colors.border),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderSide: BorderSide(color: colors.blue),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     final colors = app.colors;
+    final email = app.user?.email ?? 'No email linked';
+    final stream = resolveALStream(_streamId);
+    final examYearLabel =
+        _examDate.length >= 4 ? '${_examDate.substring(0, 4)} Batch' : 'A/L Candidate';
+    final countdownPreview = _examDate.isNotEmpty
+        ? formatExamCountdown(_examDate, 'days')
+        : null;
 
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(16),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 480,
-          maxHeight: MediaQuery.of(context).size.height * 0.9,
-        ),
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: colors.bgCard,
-            borderRadius: BorderRadius.circular(AppRadius.xl),
-            border: Border.all(color: colors.border),
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.92,
+      ),
+      decoration: BoxDecoration(
+        color: colors.bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        border: Border.all(color: colors.border),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom,
           ),
           child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 22),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
+                Center(
+                  child: Container(
+                    width: 42,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: colors.border,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
                 Row(
                   children: [
                     Expanded(
@@ -616,11 +681,11 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
                             widget.title,
                             style: TextStyle(
                               color: colors.textPrimary,
-                              fontSize: 18,
+                              fontSize: 19,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 2),
                           Text(
                             widget.subtitle,
                             style: TextStyle(color: colors.textMuted, fontSize: 12),
@@ -632,8 +697,8 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
                       onTap: () => Navigator.of(context).pop(),
                       borderRadius: BorderRadius.circular(16),
                       child: Container(
-                        width: 32,
-                        height: 32,
+                        width: 34,
+                        height: 34,
                         decoration: BoxDecoration(
                           color: colors.bgInput,
                           shape: BoxShape.circle,
@@ -646,85 +711,271 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                Row(
-                  children: [
-                    AvatarView(
-                      avatar: _avatar,
-                      avatarType: _avatarType,
-                      size: 58,
-                      borderColor: colors.blueBorder,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _saving ? null : () => _pickPhoto(app),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(44),
-                          backgroundColor: colors.bgInput,
-                          foregroundColor: colors.textPrimary,
-                          side: BorderSide(color: colors.border),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(AppRadius.md),
+
+                // CARD 1: PROFILE CARD
+                GlassCard(
+                  padding: const EdgeInsets.all(16),
+                  margin: const EdgeInsets.only(bottom: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(LucideIcons.userCheck, size: 14, color: colors.blue),
+                          const SizedBox(width: 7),
+                          Text(
+                            'PROFILE CARD',
+                            style: TextStyle(
+                              color: colors.textMuted,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.9,
+                            ),
                           ),
-                        ),
-                        icon: Icon(LucideIcons.camera, size: 15, color: colors.blue),
-                        label: const Text(
-                          'Change Profile Photo',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          InkWell(
+                            onTap: _saving ? null : () => _pickPhoto(app),
+                            borderRadius: BorderRadius.circular(40),
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                AvatarView(
+                                  avatar: _avatar,
+                                  avatarType: _avatarType,
+                                  size: 72,
+                                  borderColor: colors.blueBorder,
+                                ),
+                                Positioned(
+                                  bottom: -2,
+                                  right: -2,
+                                  child: Container(
+                                    width: 26,
+                                    height: 26,
+                                    decoration: BoxDecoration(
+                                      color: colors.blue,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: colors.bgCard,
+                                        width: 2,
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: const Icon(
+                                      LucideIcons.camera,
+                                      size: 12,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _nameCtrl.text.trim().isNotEmpty
+                                      ? _nameCtrl.text.trim()
+                                      : 'Student',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colors.textPrimary,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  email,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colors.textMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 3.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.blueBg,
+                                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                                    border: Border.all(color: colors.blueBorder),
+                                  ),
+                                  child: Text(
+                                    '${stream.short} • $examYearLabel',
+                                    style: TextStyle(
+                                      color: colors.blueSoft,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'DISPLAY NAME',
+                        style: TextStyle(
+                          color: colors.textMuted,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'FULL NAME',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _nameCtrl,
+                        onChanged: (_) => setState(() {}),
+                        style: TextStyle(color: colors.textPrimary, fontSize: 14),
+                        decoration: _inputDecoration(
+                          colors,
+                          hint: 'Your full name',
+                          icon: LucideIcons.user,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'LEADERBOARD NICKNAME',
+                        style: TextStyle(
+                          color: colors.textMuted,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _nicknameCtrl,
+                        style: TextStyle(color: colors.textPrimary, fontSize: 14),
+                        decoration: _inputDecoration(
+                          colors,
+                          hint: 'Name shown on leaderboard',
+                          icon: LucideIcons.penTool,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'BIO / SCHOOL',
+                        style: TextStyle(
+                          color: colors.textMuted,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _bioSchoolCtrl,
+                        style: TextStyle(color: colors.textPrimary, fontSize: 14),
+                        decoration: _inputDecoration(
+                          colors,
+                          hint: 'e.g., Royal College • Aiming for Island Rank',
+                          icon: LucideIcons.building2,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _nameCtrl,
-                  style: TextStyle(color: colors.textPrimary, fontSize: 14),
-                  decoration: InputDecoration(
-                    hintText: 'Your full name',
-                    hintStyle: TextStyle(color: colors.textDim),
-                    filled: true,
-                    fillColor: colors.bgInput,
-                    prefixIcon: Icon(LucideIcons.user, size: 15, color: colors.textMuted),
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      borderSide: BorderSide(color: colors.border),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      borderSide: BorderSide(color: colors.blue),
-                    ),
+
+                // CARD 2: A/L ACADEMIC & EXAM CARD
+                GlassCard(
+                  padding: const EdgeInsets.all(16),
+                  margin: const EdgeInsets.only(bottom: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(MdiIcons.schoolOutline, size: 15, color: colors.purpleSoft),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              'A/L ACADEMIC & EXAM CARD',
+                              style: TextStyle(
+                                color: colors.textMuted,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.9,
+                              ),
+                            ),
+                          ),
+                          if (countdownPreview != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.greenBg,
+                                borderRadius: BorderRadius.circular(AppRadius.pill),
+                                border: Border.all(color: colors.greenBorder),
+                              ),
+                              child: Text(
+                                countdownPreview.primaryText,
+                                style: TextStyle(
+                                  color: colors.greenSoft,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      ALProfileFieldsSection(
+                        birthday: _birthday,
+                        examDate: _examDate,
+                        streamId: _streamId,
+                        subjectIds: _subjectIds,
+                        districtId: _districtId,
+                        colors: colors,
+                        onPickBirthday: (d) => setState(() => _birthday = d),
+                        onPickExamDate: (d) => setState(() => _examDate = d),
+                        onChangeStream: _handleChangeStream,
+                        onChangeSubject: _handleChangeSubject,
+                        onChangeDistrict: (d) => setState(() => _districtId = d),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'TARGET Z-SCORE / UNIVERSITY',
+                        style: TextStyle(
+                          color: colors.textMuted,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _targetGoalCtrl,
+                        style: TextStyle(color: colors.textPrimary, fontSize: 14),
+                        decoration: _inputDecoration(
+                          colors,
+                          hint: 'e.g., 2.100 • University of Moratuwa',
+                          icon: LucideIcons.target,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 12),
-                ALProfileFieldsSection(
-                  birthday: _birthday,
-                  examDate: _examDate,
-                  streamId: _streamId,
-                  subjectIds: _subjectIds,
-                  districtId: _districtId,
-                  colors: colors,
-                  onPickBirthday: (d) => setState(() => _birthday = d),
-                  onPickExamDate: (d) => setState(() => _examDate = d),
-                  onChangeStream: _handleChangeStream,
-                  onChangeSubject: _handleChangeSubject,
-                  onChangeDistrict: (d) => setState(() => _districtId = d),
-                ),
+
                 if (_error.isNotEmpty) ...[
-                  const SizedBox(height: 12),
                   Container(
+                    margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: colors.redBg,
@@ -737,14 +988,13 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 16),
                 Row(
                   children: [
                     Expanded(
                       child: OutlinedButton(
                         onPressed: _saving ? null : () => Navigator.of(context).pop(),
                         style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(46),
+                          minimumSize: const Size.fromHeight(48),
                           backgroundColor: colors.bgInput,
                           side: BorderSide(color: colors.border),
                           shape: RoundedRectangleBorder(
@@ -766,7 +1016,7 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
                       child: ElevatedButton.icon(
                         onPressed: _saving ? null : () => _save(app),
                         style: ElevatedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(46),
+                          minimumSize: const Size.fromHeight(48),
                           backgroundColor: colors.blue,
                           foregroundColor: Colors.white,
                           elevation: 0,
@@ -774,9 +1024,9 @@ class _ALProfileEditorModalState extends State<ALProfileEditorModal> {
                             borderRadius: BorderRadius.circular(AppRadius.md),
                           ),
                         ),
-                        icon: const Icon(LucideIcons.check, size: 15),
+                        icon: const Icon(LucideIcons.check, size: 16),
                         label: Text(
-                          _saving ? 'Saving...' : 'Save Profile',
+                          _saving ? 'Saving...' : 'Save Changes',
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,

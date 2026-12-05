@@ -15,7 +15,7 @@ const String _dailyMotivIdsKey = 'studyPlannerDailyMotivationIds';
 const String _examAlertIdsKey = 'studyPlannerExamAlertIds';
 const String notificationToneKey = 'studyPlannerNotificationTone';
 const String notificationSoundEnabledKey = 'studyPlannerNotificationSoundEnabled';
-const String taskDefaultChannelId = 'studyplan_heads_up_alerts_v2';
+const String taskDefaultChannelId = 'studyplan_alerts_headsup_v2';
 const String taskDefaultChannelName = 'Study Task Reminders';
 const String focusAlarmChannelId = 'studyplan_focus_alarm_v2';
 const String studyAlertsBaseChannelId = 'studyplan_study_alerts_v2';
@@ -233,6 +233,7 @@ class NotificationService {
               vibrationPattern: Int64List.fromList([0, 250, 120, 250]),
               enableLights: true,
               ledColor: const Color(0xFF3B82F6),
+              showBadge: true,
             ),
           );
 
@@ -246,6 +247,7 @@ class NotificationService {
               vibrationPattern: Int64List.fromList([0, 220, 120, 220]),
               enableLights: true,
               ledColor: const Color(0xFF3B82F6),
+              showBadge: true,
             ),
           );
 
@@ -481,7 +483,8 @@ class NotificationService {
     AndroidNotificationSound? sound,
     StyleInformation? styleInformation,
     Importance importance = Importance.max,
-    Priority priority = Priority.high,
+    Priority priority = Priority.max,
+    AndroidNotificationCategory category = AndroidNotificationCategory.reminder,
     bool ongoing = false,
     bool onlyAlertOnce = false,
   }) {
@@ -495,11 +498,17 @@ class NotificationService {
       importance: importance,
       priority: priority,
       ticker: 'Study Planner',
+      category: category,
       visibility: NotificationVisibility.public,
+      channelShowBadge: true,
       fullScreenIntent: false,
       playSound: soundEnabled,
       sound: sound,
       enableVibration: true,
+      enableLights: true,
+      ledColor: const Color(0xFF3B82F6),
+      ledOnMs: 700,
+      ledOffMs: 1400,
       ongoing: ongoing,
       onlyAlertOnce: onlyAlertOnce,
       styleInformation: styleInformation,
@@ -687,6 +696,57 @@ class NotificationService {
     }
   }
 
+  static Future<void> _cancelAllExamCountdownNotifications(
+    SharedPreferences prefs,
+  ) async {
+    final idsToCancel = <int>{};
+    final raw = prefs.getString(_examAlertIdsKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final oldIds = (jsonDecode(raw) as List).map((e) => (e as num).toInt());
+        idsToCancel.addAll(oldIds);
+      } catch (_) {}
+    }
+
+    // Cancel deterministic countdown IDs (8800..8835 including 8801)
+    for (int id = 8800; id <= 8835; id++) {
+      idsToCancel.add(id);
+    }
+
+    // Cancel legacy hashed countdown & milestone IDs from older builds
+    idsToCancel.addAll([
+      _idFromKey('exam_daily'),
+      _idFromKey('exam_daily_countdown'),
+      _idFromKey('exam_countdown'),
+      _idFromKey('exam_7d'),
+      _idFromKey('exam_1d'),
+      _idFromKey('exam_day'),
+    ]);
+    for (int offset = 0; offset <= 31; offset++) {
+      idsToCancel.add(_idFromKey('exam_daily_$offset'));
+    }
+
+    // Also sweep any pending zombie countdown notifications from older installs
+    try {
+      final pending = await _plugin.pendingNotificationRequests();
+      for (final req in pending) {
+        final payload = req.payload ?? '';
+        final title = req.title ?? '';
+        if (payload.contains('exam-daily-countdown') ||
+            payload.contains('exam-alert') ||
+            title.contains('Left for G.C.E. A/L') ||
+            title.startsWith('G.C.E. A/L Exam')) {
+          idsToCancel.add(req.id);
+        }
+      }
+    } catch (_) {}
+
+    for (final id in idsToCancel) {
+      await _plugin.cancel(id).catchError((_) {});
+    }
+    await prefs.remove(_examAlertIdsKey);
+  }
+
   static Future<void> scheduleExamAlerts(
     String? examDateIso, [
     String? explicitToneId,
@@ -694,16 +754,9 @@ class NotificationService {
     if (kIsWeb) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_examAlertIdsKey);
-      if (raw != null && raw.isNotEmpty) {
-        final oldIds = (jsonDecode(raw) as List).map((e) => (e as num).toInt());
-        for (final id in oldIds) {
-          await _plugin.cancel(id).catchError((_) {});
-        }
-        await prefs.remove(_examAlertIdsKey);
-      }
+      await _cancelAllExamCountdownNotifications(prefs);
 
-      if (examDateIso == null || examDateIso.isEmpty) return;
+      if (examDateIso == null || examDateIso.trim().isEmpty) return;
       final parsedDay = parseExamDateLocal(examDateIso);
       if (parsedDay == null) return;
       final examDate = DateTime(parsedDay.year, parsedDay.month, parsedDay.day, 8, 30);
@@ -780,11 +833,13 @@ class NotificationService {
         }
       }
 
-      // Daily 7:30 AM A/L Exam Countdown Notification with Custom Illustration (BigPictureStyle)
+      // Daily 7:30 AM A/L Exam Countdown Notification: strictly 1 unique
+      // deterministic ID per future calendar day (8800 + dayOffset), never
+      // repeating stale frozen day counts across subsequent days.
       final localNow = tz.TZDateTime.now(tz.local);
       final examLocalMidnight = DateTime(examDate.year, examDate.month, examDate.day);
       for (int offset = 0; offset < 7; offset++) {
-        var morning = tz.TZDateTime(
+        final morning = tz.TZDateTime(
           tz.local,
           localNow.year,
           localNow.month,
@@ -806,7 +861,7 @@ class NotificationService {
             ? 'Today is your G.C.E. A/L exam. Stay calm and give it your best!'
             : '$daysLeft Days Left for G.C.E. A/L — Stay consistent and complete today\'s study goals!';
 
-        final dailyId = _idFromKey('exam_daily_$offset');
+        final dailyId = 8800 + offset;
         final bigPicture = BigPictureStyleInformation(
           const DrawableResourceAndroidBitmap('exam_daily_banner'),
           largeIcon: const DrawableResourceAndroidBitmap('exam_daily_banner'),
@@ -841,7 +896,6 @@ class NotificationService {
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
-          matchDateTimeComponents: offset == 6 ? DateTimeComponents.time : null,
           payload: jsonEncode({'type': 'exam-daily-countdown'}),
         );
         newIds.add(dailyId);

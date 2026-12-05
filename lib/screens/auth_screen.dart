@@ -1003,7 +1003,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'v2.2.7',
+                              'v2.2.8',
                               style: TextStyle(
                                 color: colors.textPrimary,
                                 fontSize: 16,
