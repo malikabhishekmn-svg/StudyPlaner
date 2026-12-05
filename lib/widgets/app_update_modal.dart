@@ -58,26 +58,10 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
   }
 
   Future<void> _startUpdate() async {
-    final url = widget.info.downloadUrl.trim();
-    if (url.isEmpty) {
-      setState(() => _errorMsg = 'Download link is not available yet.');
-      return;
-    }
-
-    if (!AppUpdateService.isDirectApkUrl(url)) {
-      final uri = Uri.tryParse(url);
-      if (uri != null && await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        setState(() => _errorMsg = 'Unable to open release page.');
-      }
-      return;
-    }
-
     setState(() {
       _downloading = true;
       _installing = false;
-      _progress = 0.0;
+      _progress = null;
       _receivedBytes = 0;
       _totalBytes = 0;
       _errorMsg = null;
@@ -85,6 +69,29 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
     });
 
     try {
+      final url = await AppUpdateService.resolveFreshDownloadUrl(widget.info);
+      if (!mounted) return;
+      if (url.isEmpty) {
+        setState(() {
+          _downloading = false;
+          _errorMsg = 'Download link is not available yet.';
+        });
+        return;
+      }
+
+      if (!AppUpdateService.isDirectApkUrl(url)) {
+        setState(() => _downloading = false);
+        final uri = Uri.tryParse(url);
+        if (uri != null && await canLaunchUrl(uri)) {
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+        } else {
+          setState(() => _errorMsg = 'Unable to open release page ($url).');
+        }
+        return;
+      }
+
+      setState(() => _progress = 0.0);
+
       final apkPath = await AppUpdateService.downloadApk(
         url,
         widget.info.latestVersion,
@@ -126,10 +133,12 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
         });
         return;
       }
+      await AppUpdateService.invalidateCachedRelease(markDownloadFailed: true);
+      if (!mounted) return;
       setState(() {
         _downloading = false;
         _installing = false;
-        _errorMsg = 'Download failed. Please check your internet connection and retry.';
+        _errorMsg = AppUpdateService.formatDownloadError(e);
       });
     }
   }

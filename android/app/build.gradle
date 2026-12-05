@@ -51,8 +51,8 @@ android {
         applicationId "com.roxyofficial.Studyplan"
         minSdkVersion 23
         targetSdkVersion flutter.targetSdkVersion
-        versionCode 20
-        versionName "2.2.8"
+        versionCode 21
+        versionName "2.2.9"
         multiDexEnabled true
     }
 
