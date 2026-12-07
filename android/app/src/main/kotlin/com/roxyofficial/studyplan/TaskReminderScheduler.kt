@@ -32,6 +32,7 @@ object TaskReminderScheduler {
         dueDisplay: String,
         triggerAtEpochMs: Long,
         soundEnabled: Boolean,
+        bannerPath: String = "",
     ) {
         val appCtx = context.applicationContext
         if (triggerAtEpochMs <= System.currentTimeMillis() + 500L) {
@@ -49,6 +50,7 @@ object TaskReminderScheduler {
             dueDisplay = dueDisplay,
             triggerAtEpochMs = triggerAtEpochMs,
             soundEnabled = soundEnabled,
+            bannerPath = bannerPath,
         )
 
         scheduleAlarmInternal(
@@ -61,6 +63,7 @@ object TaskReminderScheduler {
             dueDisplay = dueDisplay,
             triggerAtEpochMs = triggerAtEpochMs,
             soundEnabled = soundEnabled,
+            bannerPath = bannerPath,
         )
     }
 
@@ -74,6 +77,7 @@ object TaskReminderScheduler {
         dueDisplay: String,
         triggerAtEpochMs: Long,
         soundEnabled: Boolean,
+        bannerPath: String = "",
     ) {
         try {
             val appCtx = context.applicationContext
@@ -89,6 +93,7 @@ object TaskReminderScheduler {
                 putExtra("dueDisplay", dueDisplay)
                 putExtra("triggerAtEpochMs", triggerAtEpochMs)
                 putExtra("soundEnabled", soundEnabled)
+                putExtra("bannerPath", bannerPath)
             }
             val opPi = PendingIntent.getBroadcast(
                 appCtx,
@@ -196,6 +201,7 @@ object TaskReminderScheduler {
                     dueDisplay = obj.optString("dueDisplay", ""),
                     triggerAtEpochMs = triggerAt,
                     soundEnabled = obj.optBoolean("soundEnabled", true),
+                    bannerPath = obj.optString("bannerPath", ""),
                 )
             }
             saveArray(appCtx, kept)
@@ -235,6 +241,7 @@ object TaskReminderScheduler {
         dueDisplay: String,
         triggerAtEpochMs: Long,
         soundEnabled: Boolean,
+        bannerPath: String = "",
     ) {
         val current = readEntries(context)
         val next = JSONArray()
@@ -252,6 +259,7 @@ object TaskReminderScheduler {
             put("dueDisplay", dueDisplay)
             put("triggerAtEpochMs", triggerAtEpochMs)
             put("soundEnabled", soundEnabled)
+            put("bannerPath", bannerPath)
         }
         next.put(obj)
         saveArray(context, next)

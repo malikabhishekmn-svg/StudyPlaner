@@ -202,7 +202,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   String notificationTone = 'notify.wav';
   String themeMode = 'dark';
   String taskSortOrder = 'deadline';
-  String installedAppVersion = '2.2.8';
+  String installedAppVersion = '2.2.10';
   bool checkingForUpdates = false;
 
   String focusMode = 'focus';
@@ -413,6 +413,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (allTasks.isNotEmpty) {
       unawaited(NotificationService.rescheduleAllActiveReminders(allTasks));
     }
+    unawaited(_refreshSmartStudyNudges());
     _syncWidgetsNow();
     _listenConnectivity();
     _listenVersionCheck();
@@ -526,18 +527,42 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (examDate != null && examDate!.isNotEmpty) {
         unawaited(NotificationService.scheduleExamAlerts(examDate));
       }
+      unawaited(_refreshSmartStudyNudges());
       if (!isOffline && q.isNotEmpty) {
         syncOfflineQueue();
       }
     } catch (_) {}
   }
 
-  void _syncWidgetsNow() {
-    unawaited(_syncWidgetsAsync());
+  Future<void> _refreshSmartStudyNudges({bool markActivityCompleted = false}) {
+    final streamId = userProfile['stream']?.toString() ?? uniStreamId;
+    final streakDays = (userStats['currentStreak'] as num?)?.toInt() ?? 0;
+    final pendingCount = allTasks.where((t) => t['completed'] != true).length;
+    if (markActivityCompleted) {
+      return NotificationService.onStudyActivityCompleted(
+        examDateIso: examDate,
+        streamId: streamId,
+        streakDays: streakDays,
+        pendingCount: pendingCount,
+      );
+    }
+    return NotificationService.scheduleSmartIdleNudges(
+      examDateIso: examDate,
+      streamId: streamId,
+      streakDays: streakDays,
+      pendingCount: pendingCount,
+      explicitToneId: notificationTone,
+    );
   }
 
+  void _syncWidgetsNow() {
+    unawaited(syncTasksToHomeWidget());
+  }
+
+  Future<void> syncTasksToHomeWidget() => _syncWidgetsAsync();
+
   Future<void> _syncWidgetsAsync() {
-    return WidgetService.syncAllWidgets(
+    return WidgetService.syncTasksToHomeWidget(
       allTasks,
       examDate: examDate,
       examDisplayMode: examDisplayMode,
@@ -565,7 +590,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       await prefs.setString(StorageKeys.taskSortOrder, valid);
     } catch (_) {}
     notifyListeners();
-    await _syncWidgetsAsync();
+    await syncTasksToHomeWidget();
   }
 
   Future<void> _loadPersistedPreferences() async {
@@ -1674,7 +1699,12 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(StorageKeys.dailyMotivation, next ? '1' : '0');
     } catch (_) {}
-    await NotificationService.syncDailyMotivationalNotifications(next);
+    await NotificationService.syncDailyMotivationalNotifications(
+      next,
+      pendingCount: allTasks.where((t) => t['completed'] != true).length,
+      streakDays: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
+      examDateIso: examDate,
+    );
     showToast(
       next
           ? 'Daily motivational reminders enabled (8:00 AM & 6:00 PM).'
@@ -1725,7 +1755,11 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     await NotificationService.syncDailyMotivationalNotifications(
       dailyMotivationEnabled,
+      pendingCount: allTasks.where((t) => t['completed'] != true).length,
+      streakDays: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
+      examDateIso: examDate,
     );
+    unawaited(_refreshSmartStudyNudges());
 
     showToast(
       next ? 'Notification sounds enabled.' : 'Notifications set to silent.',
@@ -1752,6 +1786,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     });
 
     await NotificationService.scheduleExamAlerts(resolvedDate);
+    unawaited(_refreshSmartStudyNudges());
 
     final current = _auth.currentUser;
     if (current != null && !isOffline) {
@@ -1792,19 +1827,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'style': widgetStyle,
     });
 
-    await WidgetService.syncAllWidgets(
-      allTasks,
-      examDate: examDate,
-      examDisplayMode: examDisplayMode,
-      currentStreak: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
-      lastStudyActivityAt: lastStudyActivityAt,
-      treeHealth: treeHealth,
-      widgetTheme: widgetTheme,
-      widgetOpacity: widgetOpacity,
-      widgetAccent: widgetAccent,
-      widgetStyle: widgetStyle,
-      appThemeMode: themeMode,
-    );
+    await syncTasksToHomeWidget();
 
     if (showSuccessToast) {
       showToast('Widget settings saved & refreshed!', type: 'success');
@@ -1812,19 +1835,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> refreshAllWidgetsNow() async {
-    await WidgetService.syncAllWidgets(
-      allTasks,
-      examDate: examDate,
-      examDisplayMode: examDisplayMode,
-      currentStreak: (userStats['currentStreak'] as num?)?.toInt() ?? 0,
-      lastStudyActivityAt: lastStudyActivityAt,
-      treeHealth: treeHealth,
-      widgetTheme: widgetTheme,
-      widgetOpacity: widgetOpacity,
-      widgetAccent: widgetAccent,
-      widgetStyle: widgetStyle,
-      appThemeMode: themeMode,
-    );
+    await syncTasksToHomeWidget();
     showToast('All home screen widgets refreshed!', type: 'success');
   }
 
@@ -1847,6 +1858,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (examDate != null && examDate!.isNotEmpty) {
       await NotificationService.scheduleExamAlerts(examDate, saved);
     }
+    unawaited(_refreshSmartStudyNudges());
 
     showToast('Notification tone set to ${meta.label}', type: 'success');
   }
@@ -2227,6 +2239,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         'examDisplayMode': examDisplayMode,
       });
       unawaited(NotificationService.scheduleExamAlerts(normalizedExam));
+      unawaited(_refreshSmartStudyNudges());
     }
     if (streamId != null && streamId.isNotEmpty) {
       uniStreamId = resolveALStream(streamId).id;
@@ -2299,6 +2312,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         'examDisplayMode': examDisplayMode,
       });
       unawaited(NotificationService.scheduleExamAlerts(normalizedExam));
+      unawaited(_refreshSmartStudyNudges());
     }
     if (streamId != null && streamId.trim().isNotEmpty) {
       final resolved = resolveALStream(streamId).id;
@@ -2455,7 +2469,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         reminderAt != null && reminderAt.isNotEmpty,
       );
       notifyListeners();
-      _syncWidgetsNow();
+      await syncTasksToHomeWidget();
       showToast('Task saved offline. Will sync automatically.', type: 'task-added');
       return true;
     }
@@ -2473,7 +2487,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         null,
         reminderAt != null && reminderAt.isNotEmpty,
       );
-      await _syncWidgetsAsync();
+      await syncTasksToHomeWidget();
       showToast('Task added to your study plan!', type: 'task-added');
       return true;
     } catch (err) {
@@ -2527,7 +2541,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
         reminderAt != null && reminderAt.isNotEmpty,
       );
       notifyListeners();
-      _syncWidgetsNow();
+      await syncTasksToHomeWidget();
       showToast('Updated offline. Will sync when online.', type: 'info');
     }
 
@@ -2555,7 +2569,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       );
       await _saveJsonPref(StorageKeys.tasksCache, allTasks);
       notifyListeners();
-      await _syncWidgetsAsync();
+      await syncTasksToHomeWidget();
       await NotificationService.scheduleTaskReminders(
         {...?existing, 'id': taskId, ...patch},
         null,
@@ -2771,7 +2785,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     ];
     await _saveJsonPref(StorageKeys.tasksCache, allTasks);
     notifyListeners();
-    _syncWidgetsNow();
+    await syncTasksToHomeWidget();
 
     final fullPayload = <String, dynamic>{
       ...task,
@@ -2814,7 +2828,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             await _saveJsonPref(StorageKeys.tasksCache, allTasks);
             await _enqueueOfflineAction({'type': 'DELETE_TASK', 'taskId': taskId});
             notifyListeners();
-            _syncWidgetsNow();
+            await syncTasksToHomeWidget();
             showToast('Task deleted offline. Will sync when online.', type: 'task-deleted');
           }
 
@@ -2828,7 +2842,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             allTasks = allTasks.where((t) => t['id'] != taskId).toList();
             await _saveJsonPref(StorageKeys.tasksCache, allTasks);
             notifyListeners();
-            await _syncWidgetsAsync();
+            await syncTasksToHomeWidget();
             showToast('Task deleted from your study plan.', type: 'task-deleted');
           } catch (err) {
             if (_isNetworkFailure(err)) {
@@ -2958,7 +2972,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
           });
           await NotificationService.scheduleTaskReminders({...task, ...taskPatch});
           notifyListeners();
-          _syncWidgetsNow();
+          await syncTasksToHomeWidget();
           showToast('Task reopened offline.', type: 'info');
         }
 
@@ -2984,7 +2998,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
           }
           await _saveJsonPref(StorageKeys.tasksCache, allTasks);
           notifyListeners();
-          await _syncWidgetsAsync();
+          await syncTasksToHomeWidget();
 
           final batch = _db.batch();
           batch.set(
@@ -3085,7 +3099,8 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             },
           });
           notifyListeners();
-          _syncWidgetsNow();
+          await syncTasksToHomeWidget();
+          unawaited(_refreshSmartStudyNudges(markActivityCompleted: true));
           showToast('$msg (Saved offline)', type: 'task-completed');
         }
 
@@ -3117,7 +3132,8 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
           await _saveJsonPref(StorageKeys.tasksCache, allTasks);
           await _saveJsonPref(StorageKeys.statsCache, userStats);
           notifyListeners();
-          await _syncWidgetsAsync();
+          await syncTasksToHomeWidget();
+          unawaited(_refreshSmartStudyNudges(markActivityCompleted: true));
           final batch = _db.batch();
           batch.set(
             _db.collection('tasks').doc(taskId),
@@ -4212,6 +4228,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'lastStudyActivityAt': nowIso,
     };
     await _saveJsonPref(StorageKeys.statsCache, userStats);
+    unawaited(_refreshSmartStudyNudges(markActivityCompleted: true));
 
     final current = _auth.currentUser;
     if (current != null && !isOffline) {
@@ -4450,7 +4467,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       'userName': userName,
       'rating': safeRating,
       'comment': trimmedComment,
-      'appVersion': '2.2.8',
+      'appVersion': installedAppVersion,
       'updatedAt': nowIso,
     };
 

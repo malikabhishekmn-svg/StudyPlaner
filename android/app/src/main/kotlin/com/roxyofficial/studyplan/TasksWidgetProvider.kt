@@ -26,7 +26,6 @@ class TasksWidgetProvider : HomeWidgetProvider() {
             val ids = mgr.getAppWidgetIds(ComponentName(context, TasksWidgetProvider::class.java))
             if (ids.isNotEmpty()) {
                 onUpdate(context, mgr, ids, HomeWidgetPlugin.getData(context))
-                mgr.notifyAppWidgetViewDataChanged(ids, R.id.widget_tasks_list)
             }
         } catch (_: Throwable) {
         }
@@ -38,12 +37,15 @@ class TasksWidgetProvider : HomeWidgetProvider() {
         } catch (_: Throwable) {
         }
         val action = intent.action
-        if (action == Intent.ACTION_DATE_CHANGED ||
+        val isExplicitWidgetUpdate = action == AppWidgetManager.ACTION_APPWIDGET_UPDATE ||
+            action == AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED
+        val isSystemClockUpdate = action == Intent.ACTION_DATE_CHANGED ||
             action == Intent.ACTION_TIME_CHANGED ||
             action == Intent.ACTION_TIMEZONE_CHANGED ||
             action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED
-        ) {
+
+        if (isSystemClockUpdate) {
             try {
                 val mgr = AppWidgetManager.getInstance(context)
                 val ids = mgr.getAppWidgetIds(ComponentName(context, TasksWidgetProvider::class.java))
@@ -51,6 +53,16 @@ class TasksWidgetProvider : HomeWidgetProvider() {
                     onUpdate(context, mgr, ids, HomeWidgetPlugin.getData(context))
                 }
                 WidgetRefreshScheduler.schedule(context)
+            } catch (_: Throwable) {
+            }
+        } else if (isExplicitWidgetUpdate) {
+            // Ensure ListView dataset is invalidated after HomeWidget.updateWidget broadcasts
+            try {
+                val mgr = AppWidgetManager.getInstance(context)
+                val ids = mgr.getAppWidgetIds(ComponentName(context, TasksWidgetProvider::class.java))
+                if (ids.isNotEmpty()) {
+                    mgr.notifyAppWidgetViewDataChanged(ids, R.id.widget_tasks_list)
+                }
             } catch (_: Throwable) {
             }
         }
@@ -76,14 +88,20 @@ class TasksWidgetProvider : HomeWidgetProvider() {
         try {
             WidgetRefreshScheduler.schedule(context)
 
+            val freshData = try {
+                HomeWidgetPlugin.getData(context)
+            } catch (_: Throwable) {
+                widgetData
+            }
+
             val appearance = try {
-                WidgetAppearanceHelper.load(widgetData)
+                WidgetAppearanceHelper.load(freshData)
             } catch (_: Throwable) {
                 WidgetAppearanceHelper.load(null)
             }
 
             val json = try {
-                val raw = widgetData.getString("widget_tasks_json", null)
+                val raw = freshData.getString("widget_tasks_json", null)
                 if (!raw.isNullOrEmpty()) JSONObject(raw) else JSONObject()
             } catch (_: Throwable) {
                 JSONObject()
@@ -91,23 +109,26 @@ class TasksWidgetProvider : HomeWidgetProvider() {
 
             val now = Date()
             val dateLabel = SimpleDateFormat("EEE, MMM d", Locale.US).format(now)
+            val tasksArr = json.optJSONArray("tasks") ?: JSONArray()
+            val fallbackPending = countPendingInArray(tasksArr)
             val totalCount = try {
-                json.optInt(
-                    "totalCount",
-                    widgetData.getInt("widget_total_tasks_count", 0)
-                )
+                if (json.has("totalCount")) {
+                    json.optInt("totalCount", tasksArr.length())
+                } else {
+                    freshData.getInt("widget_total_tasks_count", tasksArr.length())
+                }
             } catch (_: Throwable) {
-                0
+                tasksArr.length()
             }
             val pendingCount = try {
-                json.optInt(
-                    "pendingCount",
-                    widgetData.getInt("widget_pending_tasks_count", 0)
-                )
+                if (json.has("pendingCount")) {
+                    json.optInt("pendingCount", fallbackPending)
+                } else {
+                    freshData.getInt("widget_pending_tasks_count", fallbackPending)
+                }
             } catch (_: Throwable) {
-                0
+                fallbackPending
             }
-            val tasksArr = json.optJSONArray("tasks") ?: JSONArray()
 
             appWidgetIds.forEach { widgetId ->
                 try {
@@ -178,6 +199,15 @@ class TasksWidgetProvider : HomeWidgetProvider() {
                 pushSafeFallback(context, appWidgetManager, widgetId, launchIntent)
             }
         }
+    }
+
+    private fun countPendingInArray(arr: JSONArray): Int {
+        var count = 0
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (!obj.optBoolean("completed", false)) count++
+        }
+        return count
     }
 
     private fun pushSafeFallback(

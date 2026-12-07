@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
@@ -130,6 +131,80 @@ class WidgetService {
     };
   }
 
+  static bool _syncInProgress = false;
+  static Future<void> Function()? _queuedSyncRunner;
+  static final List<Completer<void>> _queuedWaiters = [];
+
+  static Future<void> _enqueueSync(Future<void> Function() task) async {
+    if (_syncInProgress) {
+      final completer = Completer<void>();
+      _queuedSyncRunner = task;
+      _queuedWaiters.add(completer);
+      return completer.future;
+    }
+
+    _syncInProgress = true;
+    try {
+      await task();
+      while (_queuedSyncRunner != null) {
+        final nextTask = _queuedSyncRunner!;
+        final waiters = List<Completer<void>>.from(_queuedWaiters);
+        _queuedSyncRunner = null;
+        _queuedWaiters.clear();
+        try {
+          await nextTask();
+          for (final w in waiters) {
+            if (!w.isCompleted) w.complete();
+          }
+        } catch (e, st) {
+          for (final w in waiters) {
+            if (!w.isCompleted) w.completeError(e, st);
+          }
+        }
+      }
+    } finally {
+      _syncInProgress = false;
+      if (_queuedWaiters.isNotEmpty) {
+        for (final w in _queuedWaiters) {
+          if (!w.isCompleted) w.complete();
+        }
+        _queuedWaiters.clear();
+      }
+    }
+  }
+
+  static Future<void> syncTasksToHomeWidget(
+    List<Map<String, dynamic>> allTasks, {
+    String? examDate,
+    String examDisplayMode = 'days',
+    int currentStreak = 0,
+    String? lastStudyActivityAt,
+    int? treeHealth,
+    String? widgetTheme,
+    int? widgetOpacity,
+    String? widgetAccent,
+    String? widgetStyle,
+    String? appThemeMode,
+    String? taskSortOrder,
+    int archivedCompletedCount = 0,
+  }) {
+    return syncAllWidgets(
+      allTasks,
+      examDate: examDate,
+      examDisplayMode: examDisplayMode,
+      currentStreak: currentStreak,
+      lastStudyActivityAt: lastStudyActivityAt,
+      treeHealth: treeHealth,
+      widgetTheme: widgetTheme,
+      widgetOpacity: widgetOpacity,
+      widgetAccent: widgetAccent,
+      widgetStyle: widgetStyle,
+      appThemeMode: appThemeMode,
+      taskSortOrder: taskSortOrder,
+      archivedCompletedCount: archivedCompletedCount,
+    );
+  }
+
   static Map<String, dynamic> buildWidgetPayload(
     List<Map<String, dynamic>> allTasks, {
     String? examDate,
@@ -151,6 +226,7 @@ class WidgetService {
       final reminderAt = t['reminderAt']?.toString();
       final deadlineTime = t['deadlineTime']?.toString();
       final className = t['className']?.toString() ?? '';
+      final createdAt = t['createdAt']?.toString() ?? '';
 
       String meta = '';
       if (reminderAt != null && reminderAt.isNotEmpty) {
@@ -159,8 +235,8 @@ class WidgetService {
         meta = formatTimeDisplay(deadlineTime);
       } else if (className.isNotEmpty) {
         meta = className;
-      } else if (deadline == todayStr) {
-        meta = 'Today';
+      } else if (deadline.isNotEmpty) {
+        meta = formatDateDisplay(deadline);
       }
 
       return {
@@ -168,6 +244,13 @@ class WidgetService {
         'title': t['title']?.toString() ?? 'Untitled Task',
         'completed': t['completed'] == true,
         'deadline': deadline,
+        if (deadlineTime != null && deadlineTime.isNotEmpty)
+          'deadlineTime': deadlineTime,
+        if (reminderAt != null && reminderAt.isNotEmpty)
+          'reminderAt': reminderAt,
+        if (className.isNotEmpty) 'className': className,
+        'createdAt': createdAt,
+        'points': calculatePoints(deadline).points,
         'isOverdue': deadline.isNotEmpty && deadline.compareTo(todayStr) < 0,
         'meta': meta,
       };
@@ -191,6 +274,7 @@ class WidgetService {
 
     return {
       'tasks': mappedTasks,
+      'taskSortOrder': taskSortOrder,
       'dateLabel': dateLabel,
       'totalCount': allTasks.length + archivedCompletedCount,
       'completedCount': completedCount,
@@ -216,6 +300,41 @@ class WidgetService {
   }
 
   static Future<void> syncAllWidgets(
+    List<Map<String, dynamic>> allTasks, {
+    String? examDate,
+    String examDisplayMode = 'days',
+    int currentStreak = 0,
+    String? lastStudyActivityAt,
+    int? treeHealth,
+    String? widgetTheme,
+    int? widgetOpacity,
+    String? widgetAccent,
+    String? widgetStyle,
+    String? appThemeMode,
+    String? taskSortOrder,
+    int archivedCompletedCount = 0,
+  }) {
+    final snapshotTasks = allTasks
+        .map((t) => Map<String, dynamic>.from(t))
+        .toList();
+    return _enqueueSync(() => _performSyncAllWidgets(
+          snapshotTasks,
+          examDate: examDate,
+          examDisplayMode: examDisplayMode,
+          currentStreak: currentStreak,
+          lastStudyActivityAt: lastStudyActivityAt,
+          treeHealth: treeHealth,
+          widgetTheme: widgetTheme,
+          widgetOpacity: widgetOpacity,
+          widgetAccent: widgetAccent,
+          widgetStyle: widgetStyle,
+          appThemeMode: appThemeMode,
+          taskSortOrder: taskSortOrder,
+          archivedCompletedCount: archivedCompletedCount,
+        ));
+  }
+
+  static Future<void> _performSyncAllWidgets(
     List<Map<String, dynamic>> allTasks, {
     String? examDate,
     String examDisplayMode = 'days',
@@ -365,6 +484,7 @@ class WidgetService {
           'widget_tasks_json',
           jsonEncode({
             'tasks': payload['tasks'],
+            'taskSortOrder': resolvedSortOrder,
             'dateLabel': payload['dateLabel'],
             'totalCount': payload['totalCount'],
             'completedCount': payload['completedCount'],

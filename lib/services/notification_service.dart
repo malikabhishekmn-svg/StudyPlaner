@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,10 +10,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 import '../utils/helpers.dart';
+import '../utils/z_score_calculator.dart';
+import 'notification_banner_generator.dart';
 
 const String _taskNotifMapKey = 'studyPlannerTaskNotifIds';
 const String _dailyMotivIdsKey = 'studyPlannerDailyMotivationIds';
 const String _examAlertIdsKey = 'studyPlannerExamAlertIds';
+const String _idleNudgeIdsKey = 'studyPlannerIdleNudgeIds';
+const String _lastStudyActivityMsKey = 'studyPlannerLastStudyActivityMs';
 const String notificationToneKey = 'studyPlannerNotificationTone';
 const String notificationSoundEnabledKey = 'studyPlannerNotificationSoundEnabled';
 const String taskDefaultChannelId = 'studyplan_alerts_headsup_v2';
@@ -476,6 +481,82 @@ class NotificationService {
     } catch (_) {}
   }
 
+  static BigPictureStyleInformation? _bigPictureStyleFromPath(
+    String? path, {
+    required String title,
+    required String summary,
+  }) {
+    if (path == null || path.isEmpty) return null;
+    try {
+      if (!File(path).existsSync()) return null;
+      return BigPictureStyleInformation(
+        FilePathAndroidBitmap(path),
+        largeIcon: const DrawableResourceAndroidBitmap('ic_launcher_notif'),
+        contentTitle: title,
+        summaryText: summary,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool _isWithinQuietHours(DateTime dt) {
+    final mins = dt.hour * 60 + dt.minute;
+    // Quiet hours: 10:30 PM (22:30) through 6:30 AM (06:30)
+    return mins >= (22 * 60 + 30) || mins < (6 * 60 + 30);
+  }
+
+  static Future<({
+    String? examDateIso,
+    String streamId,
+    int streakDays,
+    int pendingCount,
+    DateTime? lastActivityAt,
+  })> _readLocalStudySnapshot() async {
+    String? examIso;
+    String streamId = '';
+    int streakDays = 0;
+    int pendingCount = 0;
+    DateTime? lastActivityAt;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final examRaw = prefs.getString('studyPlannerExamConfig');
+      if (examRaw != null && examRaw.isNotEmpty) {
+        final decoded = jsonDecode(examRaw) as Map;
+        examIso = decoded['examDate']?.toString();
+      }
+      final uniRaw = prefs.getString('studyPlannerUniConfig');
+      if (uniRaw != null && uniRaw.isNotEmpty) {
+        final decoded = jsonDecode(uniRaw) as Map;
+        streamId = decoded['streamId']?.toString() ?? '';
+      }
+      final statsRaw = prefs.getString('studyPlannerStats');
+      if (statsRaw != null && statsRaw.isNotEmpty) {
+        final decoded = jsonDecode(statsRaw) as Map;
+        streakDays = (decoded['currentStreak'] as num?)?.toInt() ?? 0;
+      }
+      final tasksRaw = prefs.getString('studyPlannerTasks');
+      if (tasksRaw != null && tasksRaw.isNotEmpty) {
+        final list = jsonDecode(tasksRaw) as List;
+        pendingCount = list
+            .whereType<Map>()
+            .where((t) => t['completed'] != true)
+            .length;
+      }
+      final lastMs = prefs.getInt(_lastStudyActivityMsKey) ?? 0;
+      if (lastMs > 0) {
+        lastActivityAt = DateTime.fromMillisecondsSinceEpoch(lastMs);
+      }
+    } catch (_) {}
+    return (
+      examDateIso: examIso,
+      streamId: streamId,
+      streakDays: streakDays,
+      pendingCount: pendingCount,
+      lastActivityAt: lastActivityAt,
+    );
+  }
+
   static AndroidNotificationDetails _androidHeadsUpDetails({
     required String channelId,
     required String channelName,
@@ -573,12 +654,27 @@ class NotificationService {
       reminderDate.minute,
       reminderDate.second,
     );
+    final notifTitle = 'Study Reminder: $title';
+    final notifBody = '"$title"$classTag$dueTag';
+    final bannerPath =
+        await NotificationBannerGenerator.generateTaskReminderBanner(
+      taskId: taskId,
+      title: title,
+      subject: className,
+      dueDisplay: dueDisplay,
+    );
+    final bigPicture = _bigPictureStyleFromPath(
+      bannerPath,
+      title: notifTitle,
+      summary: notifBody,
+    );
     final details = NotificationDetails(
       android: _androidHeadsUpDetails(
         channelId: channelId,
         channelName: channelName,
         soundEnabled: soundEnabled,
         sound: null, // System default notification sound
+        styleInformation: bigPicture,
       ),
       iOS: DarwinNotificationDetails(
         presentSound: soundEnabled,
@@ -597,14 +693,15 @@ class NotificationService {
         'dueDisplay': dueDisplay,
         'triggerAtEpochMs': reminderDate.millisecondsSinceEpoch,
         'soundEnabled': soundEnabled,
+        if (bannerPath != null) 'bannerPath': bannerPath,
       }).catchError((_) => null);
     }
 
     try {
       await _plugin.zonedSchedule(
         notifId,
-        'Study Reminder: $title',
-        '"$title"$classTag$dueTag',
+        notifTitle,
+        notifBody,
         scheduledAt,
         details,
         androidScheduleMode: exactAllowed
@@ -623,8 +720,8 @@ class NotificationService {
         try {
           await _plugin.zonedSchedule(
             notifId,
-            'Study Reminder: $title',
-            '"$title"$classTag$dueTag',
+            notifTitle,
+            notifBody,
             scheduledAt,
             details,
             androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -672,18 +769,33 @@ class NotificationService {
       if (!setupOk) return false;
       await requestReminderPermissions(askExactAlarm: true);
       final soundEnabled = await isNotificationSoundEnabled();
+      const title = 'StudyPlaner Test Reminder';
+      final body = soundEnabled
+          ? 'Task reminder notifications & default sound are active!'
+          : 'Notification delivered (currently muted in Settings).';
+      final bannerPath = await NotificationBannerGenerator.generateGenericBanner(
+        fileKey: 'test_notification',
+        badge: 'NOTIFICATIONS ACTIVE',
+        title: 'StudyPlaner Reminders Ready',
+        subtitle: body,
+        emblem: NotificationBannerEmblem.taskReminder,
+      );
+      final bigPicture = _bigPictureStyleFromPath(
+        bannerPath,
+        title: title,
+        summary: body,
+      );
       await _plugin.show(
         900999,
-        'StudyPlaner Test Reminder',
-        soundEnabled
-            ? 'Task reminder notifications & default sound are active!'
-            : 'Notification delivered (currently muted in Settings).',
+        title,
+        body,
         NotificationDetails(
           android: _androidHeadsUpDetails(
             channelId: soundEnabled ? taskDefaultChannelId : '${taskDefaultChannelId}_silent',
             channelName: soundEnabled ? taskDefaultChannelName : 'Study Reminders (Silent)',
             soundEnabled: soundEnabled,
             sound: null,
+            styleInformation: bigPicture,
           ),
           iOS: DarwinNotificationDetails(presentSound: soundEnabled),
         ),
@@ -776,21 +888,27 @@ class NotificationService {
       );
       final nowMs = DateTime.now().millisecondsSinceEpoch;
 
+      final snapshot = await _readLocalStudySnapshot();
+      final streamLabel = resolveALStream(snapshot.streamId).label;
+
       final milestones = [
         (
           key: 'exam_7d',
+          days: 7,
           date: examDate.subtract(const Duration(days: 7)),
           title: 'G.C.E. A/L Exam in 7 Days',
           body: 'Final week sprint! Review past papers and keep your Study Tree blooming.',
         ),
         (
           key: 'exam_1d',
+          days: 1,
           date: examDate.subtract(const Duration(days: 1)),
           title: 'G.C.E. A/L Exam Tomorrow',
           body: 'Stay calm, review key summaries, and get good rest tonight.',
         ),
         (
           key: 'exam_day',
+          days: 0,
           date: examDate,
           title: 'G.C.E. A/L Exam Day',
           body: 'You have prepared well. Stay confident and do your best!',
@@ -801,6 +919,22 @@ class NotificationService {
       for (final item in milestones) {
         if (item.date.millisecondsSinceEpoch > nowMs + 5000) {
           final id = _idFromKey(item.key);
+          final bannerPath =
+              await NotificationBannerGenerator.generateIdleNudgeBanner(
+            daysLeft: item.days,
+            streamLabel: streamLabel,
+          );
+          final StyleInformation milestoneStyle = _bigPictureStyleFromPath(
+                bannerPath,
+                title: item.title,
+                summary: item.body,
+              ) ??
+              BigPictureStyleInformation(
+                const DrawableResourceAndroidBitmap('exam_daily_banner'),
+                largeIcon: const DrawableResourceAndroidBitmap('ic_launcher_notif'),
+                contentTitle: item.title,
+                summaryText: item.body,
+              );
           await _plugin.zonedSchedule(
             id,
             item.title,
@@ -818,6 +952,7 @@ class NotificationService {
                 sound: soundEnabled
                     ? RawResourceAndroidNotificationSound(tone.rawName)
                     : null,
+                styleInformation: milestoneStyle,
               ),
               iOS: DarwinNotificationDetails(
                 presentSound: soundEnabled,
@@ -862,12 +997,22 @@ class NotificationService {
             : '$daysLeft Days Left for G.C.E. A/L — Stay consistent and complete today\'s study goals!';
 
         final dailyId = 8800 + offset;
-        final bigPicture = BigPictureStyleInformation(
-          const DrawableResourceAndroidBitmap('exam_daily_banner'),
-          largeIcon: const DrawableResourceAndroidBitmap('exam_daily_banner'),
-          contentTitle: dailyTitle,
-          summaryText: dailyBody,
+        final bannerPath =
+            await NotificationBannerGenerator.generateIdleNudgeBanner(
+          daysLeft: daysLeft,
+          streamLabel: streamLabel,
         );
+        final StyleInformation bigPicture = _bigPictureStyleFromPath(
+              bannerPath,
+              title: dailyTitle,
+              summary: dailyBody,
+            ) ??
+            BigPictureStyleInformation(
+              const DrawableResourceAndroidBitmap('exam_daily_banner'),
+              largeIcon: const DrawableResourceAndroidBitmap('exam_daily_banner'),
+              contentTitle: dailyTitle,
+              summaryText: dailyBody,
+            );
 
         await _plugin.zonedSchedule(
           dailyId,
@@ -909,7 +1054,12 @@ class NotificationService {
     }
   }
 
-  static Future<void> syncDailyMotivationalNotifications(bool enabled) async {
+  static Future<void> syncDailyMotivationalNotifications(
+    bool enabled, {
+    int? pendingCount,
+    int? streakDays,
+    String? examDateIso,
+  }) async {
     if (kIsWeb) return;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -927,9 +1077,34 @@ class NotificationService {
       final granted = await ensureNotificationSetup();
       if (!granted) return;
 
+      final snapshot = await _readLocalStudySnapshot();
+      final resolvedPending = pendingCount ?? snapshot.pendingCount;
+      final resolvedStreak = streakDays ?? snapshot.streakDays;
+      final resolvedExamIso = examDateIso ?? snapshot.examDateIso;
+      int? daysLeft;
+      final parsedExam = parseExamDateLocal(resolvedExamIso);
+      if (parsedExam != null) {
+        final nowLocal = DateTime.now();
+        final todayMid = DateTime(nowLocal.year, nowLocal.month, nowLocal.day);
+        final examMid = DateTime(parsedExam.year, parsedExam.month, parsedExam.day);
+        final diff = examMid.difference(todayMid).inDays;
+        if (diff >= 0) daysLeft = diff;
+      }
+
       final dayIdx = DateTime.now().day;
       final morningQuote = _morningQuotes[dayIdx % _morningQuotes.length];
+      const morningTitle = "Today's Focus Plan";
+      final morningBody = resolvedPending > 0
+          ? '$resolvedPending pending task${resolvedPending == 1 ? '' : 's'} ready. $morningQuote'
+          : morningQuote;
+
       final eveningQuote = _eveningQuotes[dayIdx % _eveningQuotes.length];
+      final eveningTitle = resolvedStreak > 0
+          ? 'Protect Your $resolvedStreak-Day Streak'
+          : 'Evening Study Check-In';
+      final eveningBody = resolvedStreak > 0
+          ? 'Keep your $resolvedStreak-day streak alive before midnight! $eveningQuote'
+          : eveningQuote;
 
       final now = tz.TZDateTime.now(tz.local);
       var morningTime = tz.TZDateTime(tz.local, now.year, now.month, now.day, 8, 0);
@@ -945,7 +1120,18 @@ class NotificationService {
       const eveningId = 900102;
       final soundEnabled = await isNotificationSoundEnabled();
 
-      final details = NotificationDetails(
+      final morningBanner =
+          await NotificationBannerGenerator.generateMorningPlanBanner(
+        pendingCount: resolvedPending,
+        daysLeft: daysLeft,
+      );
+      final eveningBanner =
+          await NotificationBannerGenerator.generateStreakProtectionBanner(
+        streakDays: resolvedStreak,
+        pendingCount: resolvedPending,
+      );
+
+      final morningDetails = NotificationDetails(
         android: _androidHeadsUpDetails(
           channelId: soundEnabled
               ? dailyMotivationChannelId
@@ -957,6 +1143,35 @@ class NotificationService {
           sound: soundEnabled
               ? const RawResourceAndroidNotificationSound('notify')
               : null,
+          styleInformation: _bigPictureStyleFromPath(
+            morningBanner,
+            title: morningTitle,
+            summary: morningBody,
+          ),
+        ),
+        iOS: DarwinNotificationDetails(
+          presentSound: soundEnabled,
+          sound: soundEnabled ? 'notify.wav' : null,
+        ),
+      );
+
+      final eveningDetails = NotificationDetails(
+        android: _androidHeadsUpDetails(
+          channelId: soundEnabled
+              ? dailyMotivationChannelId
+              : '${dailyMotivationChannelId}_silent',
+          channelName: soundEnabled
+              ? 'Daily Motivation'
+              : 'Daily Motivation (Silent)',
+          soundEnabled: soundEnabled,
+          sound: soundEnabled
+              ? const RawResourceAndroidNotificationSound('notify')
+              : null,
+          styleInformation: _bigPictureStyleFromPath(
+            eveningBanner,
+            title: eveningTitle,
+            summary: eveningBody,
+          ),
         ),
         iOS: DarwinNotificationDetails(
           presentSound: soundEnabled,
@@ -966,10 +1181,10 @@ class NotificationService {
 
       await _plugin.zonedSchedule(
         morningId,
-        'Morning Study Boost',
-        morningQuote,
+        morningTitle,
+        morningBody,
         morningTime,
-        details,
+        morningDetails,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
@@ -979,10 +1194,10 @@ class NotificationService {
 
       await _plugin.zonedSchedule(
         eveningId,
-        'Evening Study Check-In',
-        eveningQuote,
+        eveningTitle,
+        eveningBody,
         eveningTime,
-        details,
+        eveningDetails,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
@@ -996,6 +1211,207 @@ class NotificationService {
     }
   }
 
+  /// Cancels any stale idle study nudges and schedules smart 4:30 PM & 8:15 PM
+  /// study check-in notifications over the next 5 days, strictly respecting
+  /// quiet hours (10:30 PM - 6:30 AM) and suppressing imminent slots when the
+  /// student recently completed a Focus session or task.
+  static Future<void> scheduleSmartIdleNudges({
+    String? examDateIso,
+    String? streamId,
+    int? streakDays,
+    int? pendingCount,
+    DateTime? lastActivityAt,
+    String? explicitToneId,
+  }) async {
+    if (kIsWeb) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final idsToCancel = <int>{};
+      final raw = prefs.getString(_idleNudgeIdsKey);
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          idsToCancel.addAll(
+            (jsonDecode(raw) as List).map((e) => (e as num).toInt()),
+          );
+        } catch (_) {}
+      }
+      for (int id = 8900; id <= 8920; id++) {
+        idsToCancel.add(id);
+      }
+      for (final id in idsToCancel) {
+        await _plugin.cancel(id).catchError((_) {});
+      }
+      await prefs.remove(_idleNudgeIdsKey);
+
+      final granted = await ensureNotificationSetup();
+      if (!granted) return;
+
+      final snapshot = await _readLocalStudySnapshot();
+      final resolvedExamIso = examDateIso ?? snapshot.examDateIso;
+      final resolvedStreamId = (streamId != null && streamId.isNotEmpty)
+          ? streamId
+          : snapshot.streamId;
+      final resolvedStreak = streakDays ?? snapshot.streakDays;
+      final resolvedPending = pendingCount ?? snapshot.pendingCount;
+      final resolvedLastActivity = lastActivityAt ?? snapshot.lastActivityAt;
+      final streamLabel = resolveALStream(resolvedStreamId).label;
+
+      final parsedExam = parseExamDateLocal(resolvedExamIso);
+      final examLocalMidnight = parsedExam != null
+          ? DateTime(parsedExam.year, parsedExam.month, parsedExam.day)
+          : null;
+
+      final toneId = explicitToneId != null
+          ? getToneMeta(explicitToneId).id
+          : await getSelectedNotificationTone();
+      final tone = getToneMeta(toneId);
+      final soundEnabled = await isNotificationSoundEnabled();
+      final channelId = getChannelForTone(
+        studyAlertsBaseChannelId,
+        toneId,
+        soundEnabled: soundEnabled,
+      );
+      final channelName = !soundEnabled
+          ? 'Study Alerts (Silent)'
+          : (tone.id == 'notify.wav'
+              ? 'Study Reminders'
+              : 'Study Reminders (${tone.label})');
+
+      final localNow = tz.TZDateTime.now(tz.local);
+      final suppressUntil = resolvedLastActivity?.add(const Duration(hours: 3));
+
+      final slotSpecs = [
+        (hour: 16, minute: 30, isEvening: false), // 4:30 PM afternoon nudge
+        (hour: 20, minute: 15, isEvening: true), // 8:15 PM evening nudge
+      ];
+
+      final scheduledIds = <int>[];
+      int nextId = 8900;
+
+      for (int dayOffset = 0; dayOffset < 5; dayOffset++) {
+        for (final slot in slotSpecs) {
+          final targetTime = tz.TZDateTime(
+            tz.local,
+            localNow.year,
+            localNow.month,
+            localNow.day,
+            slot.hour,
+            slot.minute,
+          ).add(Duration(days: dayOffset));
+
+          if (_isWithinQuietHours(targetTime)) continue;
+          if (!targetTime.isAfter(localNow.add(const Duration(seconds: 10)))) {
+            continue;
+          }
+          if (suppressUntil != null && targetTime.isBefore(suppressUntil)) {
+            continue;
+          }
+
+          int? daysLeft;
+          if (examLocalMidnight != null) {
+            final slotMid =
+                DateTime(targetTime.year, targetTime.month, targetTime.day);
+            final diff = examLocalMidnight.difference(slotMid).inDays;
+            if (diff < 0) continue;
+            daysLeft = diff;
+          }
+
+          final String title;
+          final String body;
+          final String? bannerPath;
+
+          final useStreakStyle = slot.isEvening && resolvedStreak > 0;
+          if (useStreakStyle) {
+            title = 'Protect Your $resolvedStreak-Day Streak';
+            body = daysLeft != null
+                ? '$daysLeft Day${daysLeft == 1 ? '' : 's'} Left for A/L — Finish a 25-min focus sprint to lock in your streak tonight!'
+                : 'Taking a break? Start a 25-min focus session tonight to protect your $resolvedStreak-day streak!';
+            bannerPath =
+                await NotificationBannerGenerator.generateStreakProtectionBanner(
+              streakDays: resolvedStreak,
+              pendingCount: resolvedPending,
+            );
+          } else {
+            title = daysLeft != null
+                ? '$daysLeft Day${daysLeft == 1 ? '' : 's'} Left for G.C.E. A/L'
+                : 'Time for a Focused Study Check-In';
+            body = daysLeft != null
+                ? '$daysLeft Days Left for A/L — Taking a break? Start a 25-min focus session now!'
+                : 'Taking a break? Start a 25-min focus session now and stay ahead!';
+            bannerPath =
+                await NotificationBannerGenerator.generateIdleNudgeBanner(
+              daysLeft: daysLeft,
+              streamLabel: streamLabel,
+            );
+          }
+
+          final id = nextId++;
+          await _plugin.zonedSchedule(
+            id,
+            title,
+            body,
+            targetTime,
+            NotificationDetails(
+              android: _androidHeadsUpDetails(
+                channelId: channelId,
+                channelName: channelName,
+                soundEnabled: soundEnabled,
+                sound: soundEnabled
+                    ? RawResourceAndroidNotificationSound(tone.rawName)
+                    : null,
+                styleInformation: _bigPictureStyleFromPath(
+                  bannerPath,
+                  title: title,
+                  summary: body,
+                ),
+              ),
+              iOS: DarwinNotificationDetails(
+                presentSound: soundEnabled,
+                sound: soundEnabled ? tone.id : null,
+              ),
+            ),
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+            payload: jsonEncode({'type': 'idle-study-nudge'}),
+          );
+          scheduledIds.add(id);
+          if (nextId > 8920) break;
+        }
+        if (nextId > 8920) break;
+      }
+
+      if (scheduledIds.isNotEmpty) {
+        await prefs.setString(_idleNudgeIdsKey, jsonEncode(scheduledIds));
+      }
+    } catch (e) {
+      debugPrint('Smart idle nudge schedule error: $e');
+    }
+  }
+
+  /// Called whenever the user completes a Focus session or checks off a task
+  /// so imminent idle nudges are suppressed/rescheduled automatically.
+  static Future<void> onStudyActivityCompleted({
+    String? examDateIso,
+    String? streamId,
+    int? streakDays,
+    int? pendingCount,
+  }) async {
+    if (kIsWeb) return;
+    final now = DateTime.now();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_lastStudyActivityMsKey, now.millisecondsSinceEpoch);
+    } catch (_) {}
+    await scheduleSmartIdleNudges(
+      examDateIso: examDateIso,
+      streamId: streamId,
+      streakDays: streakDays,
+      pendingCount: pendingCount,
+      lastActivityAt: now,
+    );
+  }
+
   static Future<void> sendNewsNotification(Map<String, dynamic> newsItem) async {
     if (kIsWeb) return;
     try {
@@ -1007,10 +1423,20 @@ class NotificationService {
           ? (content.length > 120 ? content.substring(0, 120) : content)
           : 'Tap to read in News tab.';
       final soundEnabled = await isNotificationSoundEnabled();
+      final notifTitle = 'New Announcement: $title';
+      final bannerPath = await NotificationBannerGenerator.generateGenericBanner(
+        fileKey: 'news_${newsItem['id'] ?? title}',
+        badge: 'ANNOUNCEMENT',
+        title: title,
+        subtitle: body,
+        accentColor: const Color(0xFF8B5CF6),
+        secondaryGlow: const Color(0xFF3B82F6),
+        emblem: NotificationBannerEmblem.announcement,
+      );
 
       await _plugin.show(
         _idFromKey('news_${newsItem['id'] ?? title}'),
-        'New Announcement: $title',
+        notifTitle,
         body,
         NotificationDetails(
           android: _androidHeadsUpDetails(
@@ -1024,6 +1450,11 @@ class NotificationService {
             sound: soundEnabled
                 ? const RawResourceAndroidNotificationSound('notify')
                 : null,
+            styleInformation: _bigPictureStyleFromPath(
+              bannerPath,
+              title: notifTitle,
+              summary: body,
+            ),
           ),
           iOS: DarwinNotificationDetails(
             presentSound: soundEnabled,
@@ -1049,11 +1480,22 @@ class NotificationService {
           ? ' ${notes.length > 110 ? notes.substring(0, 110) : notes}'
           : '';
       final soundEnabled = await isNotificationSoundEnabled();
+      const notifTitle = 'New Study Planner Update Available!';
+      final notifBody = 'Version $latestVersion is out now.$extra';
+      final bannerPath = await NotificationBannerGenerator.generateGenericBanner(
+        fileKey: 'update_$latestVersion',
+        badge: 'APP UPDATE',
+        title: 'StudyPlaner v$latestVersion Available',
+        subtitle: 'Tap to download and install the latest improvements',
+        accentColor: const Color(0xFF10B981),
+        secondaryGlow: const Color(0xFF3B82F6),
+        emblem: NotificationBannerEmblem.announcement,
+      );
 
       await _plugin.show(
         _idFromKey('update_$latestVersion'),
-        'New Study Planner Update Available!',
-        'Version $latestVersion is out now.$extra',
+        notifTitle,
+        notifBody,
         NotificationDetails(
           android: _androidHeadsUpDetails(
             channelId: soundEnabled
@@ -1066,6 +1508,11 @@ class NotificationService {
             sound: soundEnabled
                 ? const RawResourceAndroidNotificationSound('notify')
                 : null,
+            styleInformation: _bigPictureStyleFromPath(
+              bannerPath,
+              title: notifTitle,
+              summary: notifBody,
+            ),
           ),
           iOS: DarwinNotificationDetails(
             presentSound: soundEnabled,
@@ -1097,10 +1544,22 @@ class NotificationService {
       final body = taskTitle != null && taskTitle.isNotEmpty
           ? '$modeLabel finished while working on "$taskTitle".'
           : '$modeLabel finished. Great focus session!';
+      const notifTitle = 'Focus Timer Complete';
+      final bannerPath = await NotificationBannerGenerator.generateGenericBanner(
+        fileKey: 'focus_complete',
+        badge: 'FOCUS SESSION COMPLETE',
+        title: taskTitle != null && taskTitle.isNotEmpty
+            ? taskTitle
+            : '$modeLabel Complete',
+        subtitle: body,
+        accentColor: const Color(0xFF10B981),
+        secondaryGlow: const Color(0xFF3B82F6),
+        emblem: NotificationBannerEmblem.countdown,
+      );
 
       await _plugin.show(
         900201,
-        'Focus Timer Complete',
+        notifTitle,
         body,
         NotificationDetails(
           android: _androidHeadsUpDetails(
@@ -1114,6 +1573,11 @@ class NotificationService {
             sound: soundEnabled
                 ? RawResourceAndroidNotificationSound(tone.rawName)
                 : null,
+            styleInformation: _bigPictureStyleFromPath(
+              bannerPath,
+              title: notifTitle,
+              summary: body,
+            ),
           ),
           iOS: DarwinNotificationDetails(
             presentSound: soundEnabled,

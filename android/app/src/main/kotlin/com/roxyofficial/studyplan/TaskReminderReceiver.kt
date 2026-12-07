@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
@@ -42,6 +44,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                 val notes = intent.getStringExtra("notes") ?: ""
                 val dueDisplay = intent.getStringExtra("dueDisplay") ?: ""
                 val soundEnabled = intent.getBooleanExtra("soundEnabled", true)
+                val bannerPath = intent.getStringExtra("bannerPath") ?: ""
 
                 val safeNotifId = if (notifId != 0) notifId else ((taskId.hashCode() and 0x7FFFFFFF).let { if (it == 0) 1 else it })
                 TaskReminderScheduler.removeFiredEntry(appCtx, safeNotifId, taskId)
@@ -56,6 +59,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     notes = notes,
                     dueDisplay = dueDisplay,
                     soundEnabled = soundEnabled,
+                    bannerPath = bannerPath,
                 )
             }
         }
@@ -89,6 +93,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
         notes: String,
         dueDisplay: String,
         soundEnabled: Boolean,
+        bannerPath: String = "",
     ) {
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -154,15 +159,32 @@ class TaskReminderReceiver : BroadcastReceiver() {
             }
             val contentPi = PendingIntent.getActivity(context, notifId, openIntent, piFlags)
 
+            val largeIcon = NotificationUiHelper.loadAppLargeIcon(context)
+            val bannerBmp: Bitmap? = try {
+                if (bannerPath.isNotBlank()) BitmapFactory.decodeFile(bannerPath) else null
+            } catch (_: Throwable) {
+                null
+            }
+
+            val notifStyle: NotificationCompat.Style = if (bannerBmp != null) {
+                NotificationCompat.BigPictureStyle()
+                    .bigPicture(bannerBmp)
+                    .bigLargeIcon(largeIcon)
+                    .setBigContentTitle("Study Reminder: $title")
+                    .setSummaryText(bodyText)
+            } else {
+                NotificationCompat.BigTextStyle().bigText(bodyText)
+            }
+
             val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_notify)
-                .setLargeIcon(NotificationUiHelper.loadAppLargeIcon(context))
+                .setLargeIcon(largeIcon)
                 .setColor(NotificationUiHelper.ACCENT_COLOR)
                 .setColorized(false)
                 .setTicker(NotificationUiHelper.TICKER_TEXT)
                 .setContentTitle("Study Reminder: $title")
                 .setContentText(bodyText)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+                .setStyle(notifStyle)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

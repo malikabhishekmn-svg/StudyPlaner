@@ -184,6 +184,7 @@ class MainActivity : FlutterActivity() {
                             val dueDisplay = call.argument<String>("dueDisplay") ?: ""
                             val triggerAtMs = call.argument<Number>("triggerAtEpochMs")?.toLong() ?: 0L
                             val soundEnabled = call.argument<Boolean>("soundEnabled") ?: true
+                            val bannerPath = call.argument<String>("bannerPath") ?: ""
 
                             val safeNotifId = if (notifId != 0) notifId else ((taskId.hashCode() and 0x7FFFFFFF).let { if (it == 0) 1 else it })
                             TaskReminderScheduler.schedule(
@@ -196,6 +197,7 @@ class MainActivity : FlutterActivity() {
                                 dueDisplay = dueDisplay,
                                 triggerAtEpochMs = triggerAtMs,
                                 soundEnabled = soundEnabled,
+                                bannerPath = bannerPath,
                             )
                             result.success(true)
                         } catch (_: Throwable) {

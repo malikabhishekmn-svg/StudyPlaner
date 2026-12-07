@@ -73,7 +73,7 @@ class AppUpdateService {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) return _normalizeVersion(info.version);
     } catch (_) {}
-    return '2.2.9';
+    return '2.2.10';
   }
 
   static AppUpdateInfo? _readCachedRelease(SharedPreferences prefs) {
@@ -168,8 +168,9 @@ class AppUpdateService {
       }
     }
     if (apkAssets.isEmpty) return null;
+    if (apkAssets.length == 1) return apkAssets.first.url;
 
-    // 1. Check device's supportedAbis in exact priority order
+    // 1. Check device's supportedAbis in exact priority order when multiple APKs exist
     for (final abi in abiPriority) {
       final tokens = <String>[
         abi,
