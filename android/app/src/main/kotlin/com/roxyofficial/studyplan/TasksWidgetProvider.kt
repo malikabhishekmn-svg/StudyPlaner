@@ -64,7 +64,7 @@ class TasksWidgetProvider : HomeWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         try {
-            super.onReceive(context)
+            super.onReceive(context, intent)
         } catch (_: Throwable) {
         }
         val action = intent.action
