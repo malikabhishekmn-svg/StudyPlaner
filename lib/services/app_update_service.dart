@@ -73,7 +73,7 @@ class AppUpdateService {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) return _normalizeVersion(info.version);
     } catch (_) {}
-    return '2.2.10';
+    return '2.2.11';
   }
 
   static AppUpdateInfo? _readCachedRelease(SharedPreferences prefs) {

@@ -202,7 +202,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   String notificationTone = 'notify.wav';
   String themeMode = 'dark';
   String taskSortOrder = 'deadline';
-  String installedAppVersion = '2.2.10';
+  String installedAppVersion = '2.2.11';
   bool checkingForUpdates = false;
 
   String focusMode = 'focus';

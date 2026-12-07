@@ -135,7 +135,7 @@ object WidgetAppearanceHelper {
     ): PendingIntent {
         val intent = Intent(context, HomeWidgetBackgroundReceiver::class.java).apply {
             action = "es.antonborri.home_widget.action.BACKGROUND"
-            data = Uri.parse("studyplan://toggle_task?taskId=$taskId")
+            data = Uri.parse("studyplan://toggle_task?taskId=${Uri.encode(taskId)}")
         }
         val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
