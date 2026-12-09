@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -34,9 +35,36 @@ class AppUpdateService {
   static const String kLastDownloadFailedKey = 'last_update_download_failed';
   static const Duration kGitHubCheckCooldown = Duration(hours: 6);
   static const String kUserAgent = 'StudyPlaner-Updater';
+  static const int kMinValidApkBytes = 5 * 1024 * 1024;
   static Future<AppUpdateInfo?>? _inFlightGitHubFetch;
 
-  static final Dio _apiDio = Dio(
+  static bool _isTrustedGitHubHost(String host) {
+    final lower = host.trim().toLowerCase();
+    return lower == 'github.com' ||
+        lower.endsWith('.github.com') ||
+        lower == 'githubusercontent.com' ||
+        lower.endsWith('.githubusercontent.com');
+  }
+
+  static Dio _createUpdaterDio(BaseOptions baseOptions) {
+    final dio = Dio(baseOptions);
+    if (!kIsWeb) {
+      dio.httpClientAdapter = IOHttpClientAdapter(
+        createHttpClient: () {
+          final client = HttpClient();
+          client.userAgent = kUserAgent;
+          client.badCertificateCallback =
+              (X509Certificate cert, String host, int port) {
+            return _isTrustedGitHubHost(host);
+          };
+          return client;
+        },
+      );
+    }
+    return dio;
+  }
+
+  static final Dio _apiDio = _createUpdaterDio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 15),
@@ -49,7 +77,7 @@ class AppUpdateService {
     ),
   );
 
-  static final Dio _downloadDio = Dio(
+  static final Dio _downloadDio = _createUpdaterDio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 20),
       receiveTimeout: const Duration(minutes: 10),
@@ -73,7 +101,7 @@ class AppUpdateService {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) return _normalizeVersion(info.version);
     } catch (_) {}
-    return '2.2.11';
+    return '2.2.12';
   }
 
   static AppUpdateInfo? _readCachedRelease(SharedPreferences prefs) {
@@ -382,6 +410,28 @@ class AppUpdateService {
         : 'Download failed. Please retry.';
   }
 
+  static Future<void> _validateApkFile(File file) async {
+    if (!await file.exists()) {
+      throw Exception('Downloaded APK file is missing.');
+    }
+    final size = await file.length();
+    if (size <= kMinValidApkBytes) {
+      throw Exception(
+        'Downloaded APK is incomplete ($size bytes; expected > 5 MB).',
+      );
+    }
+    final raf = await file.open();
+    List<int> header;
+    try {
+      header = await raf.read(2);
+    } finally {
+      await raf.close();
+    }
+    if (header.length < 2 || header[0] != 0x50 || header[1] != 0x4B) {
+      throw Exception('Downloaded file does not have a valid APK signature.');
+    }
+  }
+
   static Future<String> downloadApk(
     String url,
     String version, {
@@ -389,7 +439,7 @@ class AppUpdateService {
     CancelToken? cancelToken,
   }) async {
     final tmpDir = await getTemporaryDirectory();
-    final filePath = '${tmpDir.path}/update.apk';
+    final filePath = '${tmpDir.path}/studyplaner_update.apk';
     final file = File(filePath);
     if (await file.exists()) {
       await file.delete();
@@ -418,10 +468,7 @@ class AppUpdateService {
         throw Exception('Unexpected HTTP status $status while downloading APK.');
       }
 
-      if (!await file.exists() || await file.length() < 1024 * 100) {
-        final size = await file.exists() ? await file.length() : 0;
-        throw Exception('Downloaded APK appears incomplete ($size bytes).');
-      }
+      await _validateApkFile(file);
 
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -442,6 +489,7 @@ class AppUpdateService {
   }
 
   static Future<OpenResult> installApk(String filePath) async {
+    await _validateApkFile(File(filePath));
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       try {
         final status = await Permission.requestInstallPackages.status;
