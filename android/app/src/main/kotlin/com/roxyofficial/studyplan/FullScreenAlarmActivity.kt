@@ -372,6 +372,7 @@ class FullScreenAlarmActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         val svc = Intent(applicationContext, PomodoroAlarmService::class.java).apply {
             action = PomodoroAlarmService.ACTION_DISMISS_ALARM
