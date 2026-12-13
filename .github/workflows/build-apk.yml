@@ -73,7 +73,7 @@ jobs:
         run: flutter analyze
 
       - name: Build Play Store Android App Bundle (.aab)
-        run: flutter build appbundle --release
+        run: flutter build appbundle --release --verbose
 
       - name: Build universal release APK
         run: flutter build apk --release
