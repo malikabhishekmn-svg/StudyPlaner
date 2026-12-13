@@ -1,9 +1,6 @@
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../constants/theme.dart';
 import '../providers/app_provider.dart';
 import '../services/app_update_service.dart';
@@ -38,107 +35,56 @@ class AppUpdateModal extends StatefulWidget {
 }
 
 class _AppUpdateModalState extends State<AppUpdateModal> {
-  bool _downloading = false;
-  bool _installing = false;
-  double? _progress;
-  int _receivedBytes = 0;
-  int _totalBytes = 0;
+  bool _updating = false;
   String? _errorMsg;
-  CancelToken? _cancelToken;
 
-  @override
-  void dispose() {
-    _cancelToken?.cancel();
-    super.dispose();
-  }
-
-  String _formatMb(int bytes) {
-    if (bytes <= 0) return '0.0 MB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-
-  Future<void> _startUpdate() async {
+  Future<void> _startPlayUpdate() async {
+    if (_updating) return;
     setState(() {
-      _downloading = true;
-      _installing = false;
-      _progress = null;
-      _receivedBytes = 0;
-      _totalBytes = 0;
+      _updating = true;
       _errorMsg = null;
-      _cancelToken = CancelToken();
     });
 
     try {
-      final url = await AppUpdateService.resolveFreshDownloadUrl(widget.info);
+      final handled =
+          await AppUpdateService.performPlayStoreUpdate(widget.info);
       if (!mounted) return;
-      if (url.isEmpty) {
+      if (handled) {
+        Navigator.of(context).pop();
+        return;
+      }
+
+      final opened =
+          await AppUpdateService.openPlayStoreListing(widget.info.playStoreUrl);
+      if (!mounted) return;
+      if (opened) {
+        Navigator.of(context).pop();
+      } else {
         setState(() {
-          _downloading = false;
-          _errorMsg = 'Download link is not available yet.';
+          _errorMsg =
+              'Could not open Google Play Store on this device. Please update from the Play Store app.';
         });
-        return;
       }
-
-      if (!AppUpdateService.isDirectApkUrl(url)) {
-        setState(() => _downloading = false);
-        final uri = Uri.tryParse(url);
-        if (uri != null && await canLaunchUrl(uri)) {
-          await launchUrl(uri, mode: LaunchMode.externalApplication);
-        } else {
-          setState(() => _errorMsg = 'Unable to open release page ($url).');
-        }
-        return;
-      }
-
-      setState(() => _progress = 0.0);
-
-      final apkPath = await AppUpdateService.downloadApk(
-        url,
-        widget.info.latestVersion,
-        cancelToken: _cancelToken,
-        onProgress: (received, total) {
-          if (!mounted) return;
-          setState(() {
-            _receivedBytes = received;
-            _totalBytes = total;
-            _progress = total > 0 ? (received / total).clamp(0.0, 1.0) : null;
-          });
-        },
-      );
-
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _downloading = false;
-        _installing = true;
-        _progress = 1.0;
+        _errorMsg =
+            'Play Store in-app update is unavailable. Tap "Open Play Store" below to update.';
       });
-
-      final res = await AppUpdateService.installApk(apkPath);
-      if (!mounted) return;
-      setState(() => _installing = false);
-
-      if (res.type != ResultType.done) {
-        setState(() {
-          _errorMsg = res.message.isNotEmpty
-              ? res.message
-              : 'Could not launch Android installer. Please allow app installs from this source.';
-        });
+    } finally {
+      if (mounted) {
+        setState(() => _updating = false);
       }
-    } catch (e) {
-      if (!mounted) return;
-      if (e is DioException && e.type == DioExceptionType.cancel) {
-        setState(() {
-          _downloading = false;
-          _installing = false;
-        });
-        return;
-      }
-      await AppUpdateService.invalidateCachedRelease(markDownloadFailed: true);
-      if (!mounted) return;
+    }
+  }
+
+  Future<void> _openStoreFallback() async {
+    final opened =
+        await AppUpdateService.openPlayStoreListing(widget.info.playStoreUrl);
+    if (!mounted) return;
+    if (!opened) {
       setState(() {
-        _downloading = false;
-        _installing = false;
-        _errorMsg = AppUpdateService.formatDownloadError(e);
+        _errorMsg = 'Unable to launch Google Play Store.';
       });
     }
   }
@@ -147,10 +93,9 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     final colors = app.colors;
-    final pct = _progress != null ? (_progress! * 100).round() : null;
 
     return PopScope(
-      canPop: !widget.info.forceUpdate && !_downloading,
+      canPop: !widget.info.forceUpdate && !_updating,
       child: Dialog(
         backgroundColor: colors.bgCard,
         shape: RoundedRectangleBorder(
@@ -177,7 +122,7 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
                         border: Border.all(color: colors.blueBorder),
                       ),
                       child: Icon(
-                        LucideIcons.downloadCloud,
+                        LucideIcons.sparkles,
                         size: 20,
                         color: colors.blue,
                       ),
@@ -197,7 +142,7 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'v${widget.installedVersion} -> v${widget.info.latestVersion}',
+                            'v${widget.installedVersion} -> ${widget.info.latestVersion}',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -207,7 +152,7 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
                         ],
                       ),
                     ),
-                    if (!widget.info.forceUpdate && !_downloading)
+                    if (!widget.info.forceUpdate && !_updating)
                       IconButton(
                         onPressed: () {
                           app.dismissUpdateBanner(widget.info.latestVersion);
@@ -222,123 +167,27 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
                   ],
                 ),
                 const SizedBox(height: 14),
-
-                if (widget.info.releaseNotes.isNotEmpty)
-                  Container(
-                    constraints: const BoxConstraints(maxHeight: 170),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: colors.bgInput,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      border: Border.all(color: colors.border),
-                    ),
-                    child: SingleChildScrollView(
-                      child: Text(
-                        widget.info.releaseNotes,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 1.45,
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                    ),
-                  )
-                else
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: colors.bgInput,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      border: Border.all(color: colors.border),
-                    ),
-                    child: Text(
-                      'A new StudyPlaner update is ready to download and install directly.',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                  ),
-
-                if (_downloading || _installing) ...[
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        _installing
-                            ? 'Launching installer...'
-                            : 'Downloading update...',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        pct != null ? '$pct%' : '...',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: colors.blueSoft,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: _progress,
-                      minHeight: 8,
-                      backgroundColor: colors.bgInput,
-                      valueColor: AlwaysStoppedAnimation<Color>(colors.blue),
-                    ),
-                  ),
-                  if (_totalBytes > 0) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      '${_formatMb(_receivedBytes)} / ${_formatMb(_totalBytes)}',
-                      textAlign: TextAlign.right,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: colors.textMuted,
-                      ),
-                    ),
-                  ],
-                ],
-
-                const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.all(10),
+                  constraints: const BoxConstraints(maxHeight: 170),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: colors.bgInput,
                     borderRadius: BorderRadius.circular(AppRadius.md),
                     border: Border.all(color: colors.border),
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        LucideIcons.shieldCheck,
-                        size: 14,
-                        color: colors.blueSoft,
+                  child: SingleChildScrollView(
+                    child: Text(
+                      widget.info.releaseNotes.isNotEmpty
+                          ? widget.info.releaseNotes
+                          : 'A new StudyPlaner update is available on Google Play with the latest improvements and fixes.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.45,
+                        color: colors.textSecondary,
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          "If Google Play Protect prompts, tap 'Scan app' (or 'More details -> Install anyway') to complete the update.",
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: colors.textMuted,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-
                 if (_errorMsg != null) ...[
                   const SizedBox(height: 12),
                   Container(
@@ -357,15 +206,40 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
                     ),
                   ),
                 ],
-
                 const SizedBox(height: 16),
+                ElevatedButton.icon(
+                  onPressed: _updating ? null : _startPlayUpdate,
+                  icon: _updating
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(LucideIcons.downloadCloud, size: 16),
+                  label: Text(
+                    _updating ? 'Checking Google Play...' : 'Update on Google Play',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: colors.blue,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 Row(
                   children: [
                     if (!widget.info.forceUpdate) ...[
                       Expanded(
                         child: OutlinedButton(
-                          onPressed: _downloading
-                              ? () => _cancelToken?.cancel()
+                          onPressed: _updating
+                              ? null
                               : () {
                                   app.dismissUpdateBanner(
                                       widget.info.latestVersion);
@@ -373,13 +247,13 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
                                 },
                           style: OutlinedButton.styleFrom(
                             side: BorderSide(color: colors.border),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            padding: const EdgeInsets.symmetric(vertical: 11),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(AppRadius.md),
                             ),
                           ),
                           child: Text(
-                            _downloading ? 'Cancel' : 'Later',
+                            'Later',
                             style: TextStyle(
                               color: colors.textSecondary,
                               fontWeight: FontWeight.w600,
@@ -390,29 +264,23 @@ class _AppUpdateModalState extends State<AppUpdateModal> {
                       const SizedBox(width: 10),
                     ],
                     Expanded(
-                      flex: 2,
-                      child: ElevatedButton.icon(
-                        onPressed:
-                            (_downloading || _installing) ? null : _startUpdate,
+                      child: OutlinedButton.icon(
+                        onPressed: _updating ? null : _openStoreFallback,
                         icon: Icon(
-                          AppUpdateService.isDirectApkUrl(
-                                  widget.info.downloadUrl)
-                              ? LucideIcons.download
-                              : LucideIcons.externalLink,
-                          size: 16,
+                          LucideIcons.externalLink,
+                          size: 14,
+                          color: colors.blueSoft,
                         ),
                         label: Text(
-                          _downloading
-                              ? 'Downloading...'
-                              : _installing
-                                  ? 'Installing...'
-                                  : 'Update Now',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          'Play Store Page',
+                          style: TextStyle(
+                            color: colors.blueSoft,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: colors.blue,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        style: OutlinedButton.styleFrom(
+                          side: BorderSide(color: colors.blueBorder),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(AppRadius.md),
                           ),

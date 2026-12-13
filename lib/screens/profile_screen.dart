@@ -315,8 +315,8 @@ class ProfileScreen extends StatelessWidget {
                       ),
                       _ActionMenuRow(
                         icon: LucideIcons.userX,
-                        title: 'Delete Account',
-                        desc: 'Permanently delete account and data',
+                        title: 'Delete Account & Data',
+                        desc: 'Permanently delete account, tasks, streaks & leaderboard data',
                         iconBg: colors.redBg,
                         iconColor: colors.red,
                         trailingColor: colors.red,
@@ -781,6 +781,16 @@ class ProfileScreen extends StatelessWidget {
                     ),
                     colors: colors,
                   ),
+                _ActionMenuRow(
+                  icon: LucideIcons.userX,
+                  title: 'Delete Account & Data',
+                  desc: 'Permanently erase account, tasks & leaderboard data',
+                  iconBg: colors.redBg,
+                  iconColor: colors.red,
+                  trailingColor: colors.red,
+                  onTap: () => _handleDeletePress(context, app),
+                  colors: colors,
+                ),
                 _ActionMenuRow(
                   icon: LucideIcons.logOut,
                   title: 'Sign Out',

@@ -1314,6 +1314,28 @@ class _DeleteAccountFlowDialogState extends State<DeleteAccountFlowDialog> {
     }
   }
 
+  Future<void> _verifyGoogle(AppProvider app) async {
+    setState(() {
+      _verifying = true;
+      _step2Error = '';
+    });
+    try {
+      await app.reauthenticateWithGoogle();
+      if (mounted) setState(() => _step = 3);
+    } catch (err) {
+      final clean = err.toString().replaceFirst('Exception: ', '').trim();
+      if (mounted) {
+        setState(() {
+          _step2Error = clean.isNotEmpty
+              ? clean
+              : 'Google verification failed. Please try again.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _verifying = false);
+    }
+  }
+
   Future<void> _finalDelete(AppProvider app) async {
     setState(() => _step = 4);
     try {
@@ -1325,14 +1347,25 @@ class _DeleteAccountFlowDialogState extends State<DeleteAccountFlowDialog> {
           });
         }
       });
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true)
+            .popUntil((route) => route.isFirst);
+      }
     } catch (err) {
-      if (mounted) Navigator.of(context).pop();
       final s = err.toString();
-      String msg = 'Failed to delete account. Please try again.';
       if (s.contains('requires-recent-login')) {
-        msg = 'Session expired. Please logout and login again before deleting.';
-      } else if (s.contains('permission-denied')) {
+        if (mounted) {
+          setState(() {
+            _step = 2;
+            _step2Error =
+                'For security, please re-authenticate before deleting your account.';
+          });
+        }
+        return;
+      }
+      if (mounted) Navigator.of(context).pop();
+      String msg = 'Failed to delete account. Please try again.';
+      if (s.contains('permission-denied')) {
         msg = 'Permission denied. Please contact support.';
       }
       app.showConfirm(
@@ -1421,7 +1454,7 @@ class _DeleteAccountFlowDialogState extends State<DeleteAccountFlowDialog> {
               border: Border.all(color: colors.goldBorder),
             ),
             child: Text(
-              'Your tasks, classes, points, and achievements will be lost forever after deletion.',
+              'All your study tasks, classes, study streaks, leaderboard profile, points, and account records will be permanently deleted.',
               style:
                   TextStyle(color: colors.goldLight, fontSize: 12, height: 1.5),
             ),
@@ -1480,6 +1513,8 @@ class _DeleteAccountFlowDialogState extends State<DeleteAccountFlowDialog> {
     }
 
     if (_step == 2) {
+      final hasPassword = app.currentUserHasPasswordProvider;
+      final hasGoogle = app.currentUserHasGoogleProvider;
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1500,7 +1535,7 @@ class _DeleteAccountFlowDialogState extends State<DeleteAccountFlowDialog> {
                     size: 28, color: colors.red),
               ),
               Text(
-                'Confirm Password',
+                hasPassword ? 'Confirm Password' : 'Verify Your Identity',
                 style: TextStyle(
                   color: colors.textPrimary,
                   fontSize: 20,
@@ -1509,7 +1544,9 @@ class _DeleteAccountFlowDialogState extends State<DeleteAccountFlowDialog> {
               ),
               const SizedBox(height: 4),
               Text(
-                "Enter your password to verify it's really you.",
+                hasPassword
+                    ? "Enter your password to verify it's really you."
+                    : 'Re-authenticate with Google before permanent account deletion.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: colors.textMuted, fontSize: 13),
               ),
@@ -1530,59 +1567,127 @@ class _DeleteAccountFlowDialogState extends State<DeleteAccountFlowDialog> {
                 style: TextStyle(color: colors.redSoft, fontSize: 13),
               ),
             ),
-          _PasswordInput(
-            controller: _pwCtrl,
-            hint: 'Your password',
-            visible: _showPw,
-            onToggle: () => setState(() => _showPw = !_showPw),
-            colors: colors,
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    backgroundColor: colors.bgInput,
-                    side: BorderSide(color: colors.border),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.md),
+          if (hasPassword) ...[
+            _PasswordInput(
+              controller: _pwCtrl,
+              hint: 'Your password',
+              visible: _showPw,
+              onToggle: () => setState(() => _showPw = !_showPw),
+              colors: colors,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      backgroundColor: colors.bgInput,
+                      side: BorderSide(color: colors.border),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                      ),
                     ),
-                  ),
-                  child: Text(
-                    'Cancel',
-                    style: TextStyle(
-                      color: colors.textSecondary,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
+                    child: Text(
+                      'Cancel',
+                      style: TextStyle(
+                        color: colors.textSecondary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: _verifying ? null : () => _verifyPassword(app),
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    backgroundColor: colors.red,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.md),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: _verifying ? null : () => _verifyPassword(app),
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      backgroundColor: colors.red,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                      ),
+                    ),
+                    child: Text(
+                      _verifying ? 'Verifying...' : 'Continue',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 14),
                     ),
                   ),
-                  child: Text(
-                    _verifying ? 'Verifying...' : 'Continue',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+              ],
+            ),
+            if (hasGoogle) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _verifying ? null : () => _verifyGoogle(app),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(44),
+                  side: BorderSide(color: colors.border),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                  ),
+                ),
+                icon: Icon(LucideIcons.shieldCheck, size: 15, color: colors.blue),
+                label: Text(
+                  'Or Verify with Google',
+                  style: TextStyle(
+                    color: colors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
                   ),
                 ),
               ),
             ],
-          ),
+          ] else ...[
+            ElevatedButton.icon(
+              onPressed: _verifying
+                  ? null
+                  : (hasGoogle
+                      ? () => _verifyGoogle(app)
+                      : () => setState(() => _step = 3)),
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size.fromHeight(46),
+                backgroundColor: colors.red,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+              ),
+              icon: const Icon(LucideIcons.shieldCheck, size: 16),
+              label: Text(
+                _verifying
+                    ? 'Verifying...'
+                    : (hasGoogle ? 'Verify with Google' : 'Continue'),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              ),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: () => Navigator.of(context).pop(),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(46),
+                backgroundColor: colors.bgInput,
+                side: BorderSide(color: colors.border),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+              ),
+              child: Text(
+                'Cancel',
+                style: TextStyle(
+                  color: colors.textSecondary,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
         ],
       );
     }

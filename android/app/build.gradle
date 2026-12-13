@@ -30,7 +30,7 @@ if (flutterVersionName == null) {
 
 android {
     namespace "com.roxyofficial.studyplan"
-    compileSdk flutter.compileSdkVersion
+    compileSdkVersion 35
     ndkVersion flutter.ndkVersion
 
     compileOptions {
@@ -50,9 +50,9 @@ android {
     defaultConfig {
         applicationId "com.roxyofficial.Studyplan"
         minSdkVersion 23
-        targetSdkVersion flutter.targetSdkVersion
-        versionCode 24
-        versionName "2.2.12"
+        targetSdkVersion 35
+        versionCode 25
+        versionName "2.3.0"
         multiDexEnabled true
     }
 

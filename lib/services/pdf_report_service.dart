@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -12,13 +11,11 @@ import '../utils/z_score_calculator.dart';
 
 class StudyReportResult {
   final File file;
-  final OpenResult openResult;
-
-  bool get openedCleanly => openResult.type == ResultType.done;
+  final bool openedCleanly;
 
   const StudyReportResult({
     required this.file,
-    required this.openResult,
+    required this.openedCleanly,
   });
 }
 
@@ -482,17 +479,14 @@ class PdfReportService {
     // Explicitly overwrite any previous report file
     await file.writeAsBytes(bytes, mode: FileMode.write, flush: true);
 
-    final openResult = await OpenFilex.open(
-      file.path,
-      type: 'application/pdf',
+    final shareResult = await Share.shareXFiles(
+      [XFile(file.path, mimeType: 'application/pdf')],
+      subject: 'StudyPlaner - Academic Progress Report',
     );
-    if (openResult.type != ResultType.done) {
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'application/pdf')],
-        subject: 'StudyPlaner - Academic Progress Report',
-      );
-    }
 
-    return StudyReportResult(file: file, openResult: openResult);
+    return StudyReportResult(
+      file: file,
+      openedCleanly: shareResult.status == ShareResultStatus.success,
+    );
   }
 }

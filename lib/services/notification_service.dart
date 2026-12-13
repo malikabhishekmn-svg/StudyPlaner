@@ -1486,7 +1486,7 @@ class NotificationService {
         fileKey: 'update_$latestVersion',
         badge: 'APP UPDATE',
         title: 'StudyPlaner v$latestVersion Available',
-        subtitle: 'Tap to download and install the latest improvements',
+        subtitle: 'Tap to update from Google Play Store',
         accentColor: const Color(0xFF10B981),
         secondaryGlow: const Color(0xFF3B82F6),
         emblem: NotificationBannerEmblem.announcement,
@@ -1589,5 +1589,28 @@ class NotificationService {
     } catch (e) {
       debugPrint('Focus notification error: $e');
     }
+  }
+
+  static Future<void> cancelAllNotifications() async {
+    if (kIsWeb) return;
+    try {
+      await _plugin.cancelAll().catchError((_) {});
+      final map = await _getTaskNotifMap();
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        for (final entry in map.entries) {
+          for (final notifId in entry.value) {
+            await _taskReminderChannel.invokeMethod('cancelTaskReminder', {
+              'notifId': notifId,
+              'taskId': entry.key,
+            }).catchError((_) => null);
+          }
+        }
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_taskNotifMapKey);
+      await prefs.remove(_dailyMotivIdsKey);
+      await prefs.remove(_examAlertIdsKey);
+      await prefs.remove(_idleNudgeIdsKey);
+    } catch (_) {}
   }
 }

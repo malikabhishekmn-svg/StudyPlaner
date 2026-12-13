@@ -72,29 +72,39 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze
 
+      - name: Build Play Store Android App Bundle (.aab)
+        run: flutter build appbundle --release
+
       - name: Build universal release APK
         run: flutter build apk --release
 
-      - name: Verify APK signing certificate
-        run: keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk
+      - name: Verify release signing certificates
+        run: |
+          keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab
+          keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk
 
-      - name: Prepare versioned universal APK
+      - name: Prepare versioned Play Store AAB & universal APK
         run: |
           APP_VER=$(grep '^version:' pubspec.yaml | head -n1 | sed 's/version:[[:space:]]*//' | cut -d'+' -f1)
+          cp build/app/outputs/bundle/release/app-release.aab "build/app/outputs/bundle/release/StudyPlaner-v${APP_VER}.aab"
           cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/StudyPlaner-v${APP_VER}.apk"
-          ls -lh "build/app/outputs/flutter-apk/StudyPlaner-v${APP_VER}.apk"
+          ls -lh "build/app/outputs/bundle/release/StudyPlaner-v${APP_VER}.aab" "build/app/outputs/flutter-apk/StudyPlaner-v${APP_VER}.apk"
           echo "APP_VER=${APP_VER}" >> "$GITHUB_ENV"
 
-      - name: Upload APK artifact
+      - name: Upload AAB & APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: studyplan-v${{ env.APP_VER }}-release-apk
-          path: build/app/outputs/flutter-apk/StudyPlaner-v${{ env.APP_VER }}.apk
+          name: studyplan-v${{ env.APP_VER }}-playstore-release
+          path: |
+            build/app/outputs/bundle/release/StudyPlaner-v${{ env.APP_VER }}.aab
+            build/app/outputs/flutter-apk/StudyPlaner-v${{ env.APP_VER }}.apk
           retention-days: 30
 
-      - name: Attach APK to GitHub Release
+      - name: Attach AAB & APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: build/app/outputs/flutter-apk/StudyPlaner-v${{ env.APP_VER }}.apk
+          files: |
+            build/app/outputs/bundle/release/StudyPlaner-v${{ env.APP_VER }}.aab
+            build/app/outputs/flutter-apk/StudyPlaner-v${{ env.APP_VER }}.apk
           generate_release_notes: true

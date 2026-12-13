@@ -202,7 +202,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   String notificationTone = 'notify.wav';
   String themeMode = 'dark';
   String taskSortOrder = 'deadline';
-  String installedAppVersion = '2.2.12';
+  String installedAppVersion = '2.3.0';
   bool checkingForUpdates = false;
 
   String focusMode = 'focus';
@@ -771,14 +771,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             .toString()
             .trim()
             .replaceFirst(RegExp(r'^[vV]'), '');
-    final downloadUrl =
-        (data['downloadUrl'] ?? data['download_url'] ?? data['apkUrl'] ?? '')
-            .toString()
-            .trim();
-    if (latestVersion.isEmpty || downloadUrl.isEmpty) return null;
+    if (latestVersion.isEmpty) return null;
     return AppUpdateInfo(
       latestVersion: latestVersion,
-      downloadUrl: downloadUrl,
+      playStoreUrl: AppUpdateService.kDefaultPlayStoreUrl,
       releaseNotes:
           (data['releaseNotes'] ?? data['release_notes'] ?? '').toString().trim(),
       forceUpdate: data['forceUpdate'] == true || data['force_update'] == true,
@@ -3765,6 +3761,18 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  bool get currentUserHasPasswordProvider {
+    final current = _auth.currentUser;
+    if (current == null) return false;
+    return current.providerData.any((p) => p.providerId == 'password');
+  }
+
+  bool get currentUserHasGoogleProvider {
+    final current = _auth.currentUser;
+    if (current == null) return false;
+    return current.providerData.any((p) => p.providerId == 'google.com');
+  }
+
   Future<void> verifyDeletePassword(String password) async {
     final current = _auth.currentUser;
     if (current == null || current.email == null) {
@@ -3777,45 +3785,121 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     await current.reauthenticateWithCredential(cred);
   }
 
-  Future<void> deleteAccountForever(void Function(int pct, String msg) onProgress) async {
+  Future<void> reauthenticateWithGoogle() async {
+    final current = _auth.currentUser;
+    if (current == null) {
+      throw Exception('Please login first');
+    }
+    final serverClientId = await _resolveGoogleServerClientId();
+    final googleSignIn = GoogleSignIn(
+      scopes: const ['email', 'profile'],
+      serverClientId: serverClientId,
+    );
+    final googleUser = await googleSignIn.signIn();
+    if (googleUser == null) {
+      throw Exception('Google verification was cancelled.');
+    }
+    final googleAuth = await googleUser.authentication;
+    final cred = GoogleAuthProvider.credential(
+      accessToken: googleAuth.accessToken,
+      idToken: googleAuth.idToken,
+    );
+    await current.reauthenticateWithCredential(cred);
+  }
+
+  Future<void> _deleteDocsInChunks(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) async {
+    for (int i = 0; i < docs.length; i += 400) {
+      final batch = _db.batch();
+      final end = math.min(i + 400, docs.length);
+      for (int j = i; j < end; j++) {
+        batch.delete(docs[j].reference);
+      }
+      await batch.commit();
+    }
+  }
+
+  Future<void> deleteAccountForever(
+    void Function(int pct, String msg) onProgress,
+  ) async {
     final current = _auth.currentUser;
     if (current == null) throw Exception('Not authenticated');
+    final uid = current.uid;
     _isDeletingAccount = true;
     try {
-      onProgress(10, 'Deleting tasks...');
-      final tasksSnap =
-          await _db.collection('tasks').where('userId', isEqualTo: current.uid).get();
+      for (final timer in _taskWriteDebounceTimers.values) {
+        timer.cancel();
+      }
+      _taskWriteDebounceTimers.clear();
+      _pendingDebouncedTaskPatches.clear();
+      _lastSyncedTaskPayloadHashes.clear();
+
+      onProgress(15, 'Deleting study tasks...');
+      final tasksSnap = await _db
+          .collection('tasks')
+          .where('userId', isEqualTo: uid)
+          .get();
       if (tasksSnap.docs.isNotEmpty) {
-        final batch = _db.batch();
-        for (final d in tasksSnap.docs) {
-          batch.delete(d.reference);
-        }
-        await batch.commit();
+        await _deleteDocsInChunks(tasksSnap.docs);
       }
 
-      onProgress(30, 'Deleting classes...');
-      final classesSnap =
-          await _db.collection('classes').where('userId', isEqualTo: current.uid).get();
+      onProgress(35, 'Deleting classes & subjects...');
+      final classesSnap = await _db
+          .collection('classes')
+          .where('userId', isEqualTo: uid)
+          .get();
       if (classesSnap.docs.isNotEmpty) {
-        final batch = _db.batch();
-        for (final d in classesSnap.docs) {
-          batch.delete(d.reference);
-        }
-        await batch.commit();
+        await _deleteDocsInChunks(classesSnap.docs);
       }
 
-      onProgress(50, 'Deleting stats...');
-      await _db.collection('userStats').doc(current.uid).delete();
+      onProgress(55, 'Removing leaderboard & study streaks...');
+      await _db.collection('userStats').doc(uid).delete().catchError((_) {});
+      await _db.collection('reviews').doc(uid).delete().catchError((_) {});
 
-      onProgress(70, 'Deleting profile...');
-      await _db.collection('users').doc(current.uid).delete();
+      onProgress(70, 'Deleting profile record...');
+      await _db.collection('users').doc(uid).delete().catchError((_) {});
 
-      onProgress(90, 'Deleting account...');
+      onProgress(85, 'Deleting authentication account...');
       await current.delete();
 
-      onProgress(100, 'Account deleted!');
+      onProgress(95, 'Clearing local device data...');
+      _cleanupUserListeners();
+      _focusTicker?.cancel();
+      focusRunning = false;
+      await NotificationService.cancelAllNotifications();
+      try {
+        await GoogleSignIn().signOut();
+      } catch (_) {}
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.clear();
+      } catch (_) {}
+
+      allTasks = [];
+      allClasses = [];
+      userStats = {};
+      userProfile = {};
+      cachedLeaderboardRows = const [];
+      _leaderboardLastFetchedAt = null;
+      totalEarnedPoints = 0;
+      unlockedAchievements = [];
+      archivedCompletedCount = 0;
+      archivedCompletedBySubject = {};
+      totalFocusMinutesAccumulated = 0;
+      todayFocusSessions = 0;
+      todayFocusMinutes = 0;
+      examDate = null;
+      pendingSyncCount = 0;
+      _userProfileLoaded = false;
+
+      await syncTasksToHomeWidget();
+
+      onProgress(100, 'Account and data deleted!');
+      user = null;
       accountDeleted = true;
       showProfile = false;
+      activeTab = 'tasks';
       notifyListeners();
     } finally {
       _isDeletingAccount = false;

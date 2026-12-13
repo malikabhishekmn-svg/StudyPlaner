@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-files-path
-        name="apk_updates"
+        name="study_reports"
         path="." />
     <cache-path
-        name="cache_updates"
+        name="cache_files"
         path="." />
     <files-path
-        name="files_updates"
+        name="app_files"
         path="." />
 </paths>
