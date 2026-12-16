@@ -51,8 +51,8 @@ android {
         applicationId "com.roxyofficial.Studyplan"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 26
-        versionName "2.3.1"
+        versionCode 27
+        versionName "2.3.2"
         multiDexEnabled true
     }
 
