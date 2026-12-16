@@ -23,7 +23,7 @@ dependencies:
   permission_handler: ^11.3.1
   timezone: ^0.9.4
   pdf: ^3.10.8
-  in_app_update: ^4.2.3
+  in_app_update: ^4.2.5
   audioplayers: ^6.0.0
   home_widget: ^0.5.0
   package_info_plus: ^8.0.0
